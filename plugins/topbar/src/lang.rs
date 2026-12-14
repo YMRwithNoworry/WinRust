@@ -1,8 +1,8 @@
 //! topbar: lang (split out of main.rs; shares its items through `super::*`).
 use super::*;
 
-/// Next keyboard layout for the app window. Posted to its focused control (that is where Chrome, Office... look for it);
-/// timer 7 checks it took and otherwise presses Win+Space, the system switcher (games, terminals ignore the message).
+/// Next keyboard layout for the app window. The request goes to the focused control and its top-level window;
+/// timer 7 checks it took and then activates the layout through the target thread's attached input queue.
 /// The installed keyboard layouts and the one the app in front uses.
 pub(crate) unsafe fn layouts() -> (Vec<HKL>, HKL) {
     let mut l: [HKL; 32] = [null_mut(); 32];
@@ -171,15 +171,42 @@ pub(crate) unsafe fn next_lang(bar: HWND, back: bool) {
     }
 }
 
+/// Activates a layout for another GUI thread when its window does not process WM_INPUTLANGCHANGEREQUEST itself.
+/// AttachThreadInput temporarily shares the input queue, which also covers console and borderless full-screen windows.
+pub(crate) unsafe fn activate_thread_layout(tid: u32, next: HKL) -> bool {
+    let current = windows_sys::Win32::System::Threading::GetCurrentThreadId();
+    if tid == 0 {
+        return false;
+    }
+    if tid == current {
+        return !ActivateKeyboardLayout(next, 0).is_null();
+    }
+    if windows_sys::Win32::System::Threading::AttachThreadInput(current, tid, 1) == 0 {
+        return false;
+    }
+    let ok = !ActivateKeyboardLayout(next, 0).is_null();
+    windows_sys::Win32::System::Threading::AttachThreadInput(current, tid, 0);
+    ok
+}
+
 /// Asks the app in front to switch to layout `next` (the bar's own thread cannot change another app's language).
 pub(crate) unsafe fn set_lang(bar: HWND, next: HKL) {
     let w = app_window();
+    if w.is_null() {
+        return;
+    }
     let tid = GetWindowThreadProcessId(w, null_mut());
+    if tid == 0 {
+        return;
+    }
     let cur = GetKeyboardLayout(tid);
     let mut gi: GUITHREADINFO = zeroed();
     gi.cbSize = size_of::<GUITHREADINFO>() as u32;
     let target = if GetGUIThreadInfo(tid, &mut gi) != 0 && !gi.hwndFocus.is_null() { gi.hwndFocus } else { w };
     PostMessageW(target, WM_INPUTLANGCHANGEREQUEST, 0, next as isize);
+    if target != w {
+        PostMessageW(w, WM_INPUTLANGCHANGEREQUEST, 0, next as isize);
+    }
     LANG_TRY.set((tid, cur as usize, next as usize));
     SetTimer(bar, 7, 250, None);
 }

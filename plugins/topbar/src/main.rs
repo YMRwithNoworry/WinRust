@@ -149,7 +149,8 @@ const POW_S: i32 = -16; // Shut down button
 const KEYB: i32 = -17; // touch keyboard button, in the same pill (#195)
 // The right group: the language label, then one pill with the wifi, the volume and (on a laptop) the battery with its
 // percentage. layout() adds these up and paint() draws them at the same offsets, so the group is as wide as it draws.
-const SYS_LANG: i32 = 42; // the language label's slot
+const SYS_LANG: i32 = 52; // the input-language icon and label's slot
+const SYS_LANG_ICON: i32 = 18; // the language glyph at the left of the current layout tag
 const SYS_WIFI: i32 = 32; // the wifi icon's slot
 const SYS_VOL: i32 = 22; // the volume glyph
 const SYS_BAT_W: i32 = 22; // the battery itself
@@ -175,6 +176,18 @@ const TILE_WINDOWS: u32 = WM_APP + 19; // posted by the keyboard hook: Ctrl+Alt+
 const VOLKEY: u32 = WM_APP + 14; // posted by the keyboard hook: a volume key (wp 0 up, 1 down, 2 mute)
 const WIN_V: u32 = WM_APP + 18; // posted by the keyboard hook: Win+V with no explorer (our clipboard history, #171)
 const SNIP: u32 = WM_APP + 13; // posted by the keyboard hook: PrtSc / Win+Shift+S with no explorer to handle them
+const WIN_QUICK: u32 = WM_APP + 21; // Win+A: quick settings
+const WIN_CAL: u32 = WM_APP + 22; // Win+N: notifications and calendar
+const WIN_TASK: u32 = WM_APP + 23; // Win+Tab: task switcher
+const WIN_PROJECT: u32 = WM_APP + 24; // Win+P: project display
+const WIN_CONNECT: u32 = WM_APP + 25; // Win+K: connect devices
+const WIN_ACCESS: u32 = WM_APP + 26; // Win+U: accessibility settings
+const WIN_LOCK: u32 = WM_APP + 27; // Win+L: lock the workstation
+const WIN_MIN_ALL: u32 = WM_APP + 28; // Win+M: minimize all windows
+const WIN_RESTORE_ALL: u32 = WM_APP + 29; // Win+Shift+M: restore minimized windows
+const WIN_MIN_EXCEPT: u32 = WM_APP + 30; // Win+Home: minimize all windows except the foreground one
+const WIN_SNAP: u32 = WM_APP + 31; // Win+Arrow: snap, restore or minimize the foreground window
+const WIN_MOVE_MONITOR: u32 = WM_APP + 32; // Win+Shift+Left/Right: move the foreground window between monitors
 static EXPLORER_UP: AtomicBool = AtomicBool::new(true); // explorer's taskbar exists (it handles PrtSc itself then); refreshed by the bar
 static SHELL_EXPLORER: AtomicBool = AtomicBool::new(true); // Explorer is the shell, even without a taskbar of its own
 
@@ -904,6 +917,7 @@ unsafe fn alt_close() {
 
 /// Alt released: switch to the selected window (restored if minimized). Esc: just close.
 unsafe fn alt_done(cancel: bool) {
+    WIN_TASK_SWITCHING.store(false, Relaxed);
     ShowWindow(SWWND.get(), SW_HIDE);
     KillTimer(SWWND.get(), SW_CLIP_TIMER);
     SW_CARDS.with_borrow_mut(|(r, ids)| {
@@ -2933,7 +2947,10 @@ unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     if tg > 0.01 || pg > 0.0 {
         fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
     }
-    text(dc, &lang_name(), cell(l.sys.0, sc(SYS_LANG)), pal().text, DT_CENTER);
+    SelectObject(dc, f_glyph);
+    text(dc, "\u{E775}", cell(l.sys.0, sc(SYS_LANG_ICON)), pal().text, DT_CENTER);
+    SelectObject(dc, f_small);
+    text(dc, &lang_name(), cell(l.sys.0 + sc(SYS_LANG_ICON), sc(SYS_LANG - SYS_LANG_ICON)), pal().text, DT_CENTER);
     let y0 = l.sys.0 + sc(SYS_LANG);
     net_icon(dc, cx, y0 + sc(SYS_WIFI) / 2, icon_sc(17), f_glyph);
     SelectObject(dc, f_glyph);
@@ -3181,7 +3198,10 @@ unsafe fn paint(hwnd: HWND) {
         fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
     }
     let x = tb.left + sc(SYS_LANG);
-    text(dc, &lang_name(), cell(tb.left, sc(SYS_LANG)), pal().text, DT_CENTER);
+    SelectObject(dc, f_glyph);
+    text(dc, "\u{E775}", RECT { left: tb.left, top, right: tb.left + sc(SYS_LANG_ICON), bottom: bot }, pal().text, DT_CENTER);
+    SelectObject(dc, f_small);
+    text(dc, &lang_name(), RECT { left: tb.left + sc(SYS_LANG_ICON), top, right: tb.right - sc(SYS_LANG_ICON), bottom: bot }, pal().text, DT_CENTER);
     net_icon(dc, x + sc(SYS_WIFI) / 2, mid, icon_sc(17), f_glyph);
     SelectObject(dc, f_glyph);
     let (vol, muted) = VOL.get();
@@ -3940,6 +3960,95 @@ unsafe fn tile_windows() {
     TileWindows(null_mut(), MDITILE_VERTICAL, &wa, wins.len() as u32, wins.as_ptr());
 }
 
+unsafe fn global_windows() -> Vec<HWND> {
+    let mut wins = Vec::new();
+    EnumWindows(Some(collect), &mut wins as *mut _ as LPARAM);
+    wins
+}
+
+unsafe fn minimize_all(except: Option<HWND>) {
+    for w in global_windows() {
+        if Some(w) != except && IsIconic(w) == 0 {
+            note_minimize(w);
+            ShowWindow(w, SW_MINIMIZE);
+        }
+    }
+}
+
+unsafe fn restore_all() {
+    for w in global_windows() {
+        if IsIconic(w) != 0 {
+            ShowWindow(w, SW_RESTORE);
+        }
+    }
+}
+
+unsafe fn snap_foreground(vk: u32) {
+    let w = app_window();
+    if w.is_null() || GetWindowThreadProcessId(w, null_mut()) == std::process::id() || IsWindowVisible(w) == 0 {
+        return;
+    }
+    if vk == VK_UP as u32 {
+        ShowWindow(w, SW_RESTORE);
+        ShowWindow(w, SW_MAXIMIZE);
+        return;
+    }
+    if vk == VK_DOWN as u32 {
+        if IsZoomed(w) != 0 {
+            ShowWindow(w, SW_RESTORE);
+        } else {
+            note_minimize(w);
+            ShowWindow(w, SW_MINIMIZE);
+        }
+        return;
+    }
+    if !matches!(vk as u16, VK_LEFT | VK_RIGHT) {
+        return;
+    }
+    ShowWindow(w, SW_RESTORE);
+    let mut mi: MONITORINFO = zeroed();
+    mi.cbSize = size_of::<MONITORINFO>() as u32;
+    if GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
+        return;
+    }
+    let work = mi.rcWork;
+    let mid = work.left + (work.right - work.left) / 2;
+    let (left, right) = if vk == VK_LEFT as u32 { (work.left, mid) } else { (mid, work.right) };
+    SetWindowPos(w, null_mut(), left, work.top, right - left, work.bottom - work.top,
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    bring(w);
+}
+
+unsafe fn move_foreground_monitor(left: bool) {
+    let w = app_window();
+    if w.is_null() || GetWindowThreadProcessId(w, null_mut()) == std::process::id() || IsWindowVisible(w) == 0 {
+        return;
+    }
+    let mons = monitors();
+    if mons.len() < 2 {
+        return;
+    }
+    let mut mi: MONITORINFO = zeroed();
+    mi.cbSize = size_of::<MONITORINFO>() as u32;
+    if GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
+        return;
+    }
+    let Some(i) = mons.iter().position(|m| (m[0], m[1]) == (mi.rcMonitor.left, mi.rcMonitor.top)) else { return };
+    let Some(to) = (if left { i.checked_sub(1) } else { (i + 1 < mons.len()).then_some(i + 1) }) else { return };
+    let (zoomed, iconic) = (IsZoomed(w) != 0, IsIconic(w) != 0);
+    if zoomed || iconic {
+        ShowWindow(w, SW_RESTORE);
+    }
+    let mut r: RECT = zeroed();
+    GetWindowRect(w, &mut r);
+    let (x, y) = same_spot(r, mons[i], mons[to]);
+    SetWindowPos(w, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    if zoomed {
+        ShowWindow(w, SW_MAXIMIZE);
+    }
+    bring(w);
+}
+
 /// The end of what was typed (the pill is narrow), with a caret.
 fn pill_text(q: &str) -> String {
     let skip = q.chars().count().saturating_sub(16);
@@ -4099,7 +4208,7 @@ unsafe fn tip_cx(l: &Layout, h: i32) -> i32 {
         CLOCK => (l.clock.0 + l.clock.1) / 2,
         SHOWDESK => l.clock.1 + sc(3),
         POW_R | POW_S | KEYB => l.power.0 + power_keys().iter().position(|&k| k == h).unwrap_or(0) as i32 * sc(32) + sc(16),
-        LANG => l.sys.0 + sc(21),
+        LANG => l.sys.0 + sc(SYS_LANG / 2),
         WIFI_I => l.sys.0 + sc(58),
         VOL_I => l.sys.0 + sc(90),
         BAT_I => l.sys.0 + sc(130),
@@ -4170,16 +4279,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER if wp == 7 => {
             KillTimer(hwnd, 7);
             let (tid, before, next) = LANG_TRY.get();
-            if GetKeyboardLayout(tid) as usize == before && !system_switcher() {
-                // no explorer, so no system switcher to fall back on: ask the app's top-level window as well (some apps
-                // only listen there, not on the focused child)
-                PostMessageW(app_window(), WM_INPUTLANGCHANGEREQUEST, 0, next as isize);
-            } else if GetKeyboardLayout(tid) as usize == before {
-                let w = app_window();
-                if GetForegroundWindow() != w {
-                    force_fg(w); // Win+Space switches the window in front: put the app back there first
+            if GetKeyboardLayout(tid) as usize == before {
+                if !activate_thread_layout(tid, next as HKL) {
+                    // A few applications only accept the request on the top-level window. Try it once more before the
+                    // system fallback, which is useful for terminals and other windows that do not handle the message.
+                    PostMessageW(app_window(), WM_INPUTLANGCHANGEREQUEST, 0, next as isize);
                 }
-                keys(&[VK_LWIN, VK_SPACE]); // the app ignored the request: the system switcher always works (with explorer)
+                if GetKeyboardLayout(tid) as usize == before && system_switcher() {
+                    let w = app_window();
+                    if GetForegroundWindow() != w {
+                        force_fg(w);
+                    }
+                    keys(&[VK_LWIN, VK_SPACE]);
+                }
             }
             InvalidateRect(hwnd, null(), 0); // the label shows the new language right away
         }
@@ -4191,6 +4303,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         ALT_TAB => alt_tab(wp == 1),
         WIN_NUM => win_num(wp),
         WIN_X => start_menu(),
+        WIN_QUICK => fly::toggle(fly::Kind::Quick),
+        WIN_CAL => fly::toggle(fly::Kind::Cal),
+        WIN_TASK => {
+            if IsWindowVisible(SWWND.get()) != 0 {
+                SWITCHING.store(false, Relaxed);
+                alt_done(true);
+            } else {
+                SWITCHING.store(true, Relaxed);
+                alt_tab(false);
+            }
+        }
+        WIN_PROJECT => { let _ = Command::new("DisplaySwitch.exe").creation_flags(NO_WINDOW).spawn(); }
+        WIN_CONNECT => open(&wide("ms-settings:bluetooth")),
+        WIN_ACCESS => open(&wide("ms-settings:easeofaccess")),
+        WIN_LOCK => { let _ = Command::new("rundll32.exe").args(["user32.dll,LockWorkStation"]).creation_flags(NO_WINDOW).spawn(); }
+        WIN_MIN_ALL => minimize_all(None),
+        WIN_RESTORE_ALL => restore_all(),
+        WIN_MIN_EXCEPT => minimize_all(Some(app_window())),
+        WIN_SNAP => snap_foreground(wp as u32),
+        WIN_MOVE_MONITOR => move_foreground_monitor(wp != 0),
         WIN_V => {
             let (x, w) = bar_x_w();
             hist::show(hwnd, x + w / 2);
@@ -4510,6 +4642,12 @@ fn main() {
             let mut m: MSG = zeroed();
             while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
                 if m.message == WM_TIMER {
+                    if [VK_LWIN, VK_RWIN, VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU]
+                        .into_iter()
+                        .all(|vk| GetAsyncKeyState(vk as i32) >= 0)
+                    {
+                        MOD_DOWN.store(0, Relaxed);
+                    }
                     let new = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook), GetModuleHandleW(null()), 0);
                     if !new.is_null() {
                         if !hook.is_null() {

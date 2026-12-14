@@ -3,6 +3,57 @@ use super::*;
 
 static TILE_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0); // LWin 1, RWin 2, from every event the hook sees
+pub(crate) static MOD_DOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0); // Win, Shift, Ctrl and Alt from hook events
+pub(crate) static WIN_TASK_SWITCHING: AtomicBool = AtomicBool::new(false); // Win+Tab owns the switcher until Win is released
+
+const MOD_LWIN: u32 = 1;
+const MOD_RWIN: u32 = 2;
+const MOD_LSHIFT: u32 = 4;
+const MOD_RSHIFT: u32 = 8;
+const MOD_LCTRL: u32 = 16;
+const MOD_RCTRL: u32 = 32;
+const MOD_LALT: u32 = 64;
+const MOD_RALT: u32 = 128;
+
+fn modifier_bits(vk: u32) -> u32 {
+    match vk as u16 {
+        VK_LWIN => MOD_LWIN,
+        VK_RWIN => MOD_RWIN,
+        0x10 => MOD_LSHIFT | MOD_RSHIFT,
+        0xA0 => MOD_LSHIFT,
+        0xA1 => MOD_RSHIFT,
+        0x11 => MOD_LCTRL | MOD_RCTRL,
+        0xA2 => MOD_LCTRL,
+        0xA3 => MOD_RCTRL,
+        0x12 => MOD_LALT | MOD_RALT,
+        0xA4 => MOD_LALT,
+        0xA5 => MOD_RALT,
+        _ => 0,
+    }
+}
+
+fn update_modifiers(vk: u32, down: bool) {
+    let bits = modifier_bits(vk);
+    if bits == 0 {
+        return;
+    }
+    if down {
+        MOD_DOWN.fetch_or(bits, Relaxed);
+    } else {
+        MOD_DOWN.fetch_and(!bits, Relaxed);
+    }
+}
+
+fn held_modifier(vk: u16) -> bool {
+    let m = MOD_DOWN.load(Relaxed);
+    match vk {
+        VK_LWIN | VK_RWIN => m & (MOD_LWIN | MOD_RWIN) != 0,
+        0x10 | 0xA0 | 0xA1 => m & (MOD_LSHIFT | MOD_RSHIFT) != 0,
+        0x11 | 0xA2 | 0xA3 => m & (MOD_LCTRL | MOD_RCTRL) != 0,
+        0x12 | 0xA4 | 0xA5 => m & (MOD_LALT | MOD_RALT) != 0,
+        _ => false,
+    }
+}
 
 /// The Win keys Windows still holds down although their release already went by.
 fn stuck_win(seen: u8, system: u8) -> u8 {
@@ -40,6 +91,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
     if n >= 0 {
         let k = &*(l as *const KBDLLHOOKSTRUCT);
         let down0 = w == WM_KEYDOWN as usize || w == WM_SYSKEYDOWN as usize;
+        update_modifiers(k.vkCode, down0);
         // without explorer nobody handles the volume keys, and Surface's power + volume-up arrives as an injected Win+PrtSc
         // (the injected events are skipped below, so these two are taken before that check)
         if !EXPLORER_UP.load(Relaxed) {
@@ -77,7 +129,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
         if k.flags & LLKHF_INJECTED == 0 {
             // Win+Shift+S is our own region clipper (also under Explorer); without explorer nobody opens the screen
             // capture either: PrtSc (when Windows is set to snip with it; otherwise it copies the screen by itself) does it here
-            let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
+            let held = |vk: u16| held_modifier(vk);
             // Ctrl+Alt+T runs the same tiling action as the bar settings window, once per key press.
             if k.vkCode == b'T' as u32 {
                 if !down0 {
@@ -113,15 +165,80 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 }
                 return 1;
             }
-            // Win+Space / Win+Shift+Space: without explorer nobody switches the keyboard layout (Alt+Shift still works, the
-            // system handles that one itself). Our own Start in front: the system switcher's request never reaches the elevated
-            // bar (UIPI drops it), so it is done here too (#105).
-            if (!system_switcher() || own_foreground()) && k.vkCode == VK_SPACE as u32 && (held(VK_LWIN) || held(VK_RWIN)) && !held(VK_CONTROL) && !held(VK_MENU) {
+            // Win+Space / Win+Shift+Space: handle it in the bar so the switch works with or without Explorer. The hook's own
+            // modifier state is used because GetAsyncKeyState can still report the old Win state during this callback.
+            if k.vkCode == VK_SPACE as u32 && held(VK_LWIN) && !held(VK_CONTROL) && !held(VK_MENU) {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
                     keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
                     keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
                     PostMessageW(BAR.load(Relaxed) as HWND, NEXT_LANG, held(VK_SHIFT) as usize, 0);
+                }
+                return 1;
+            }
+            // Common shell shortcuts that otherwise depend on Explorer's taskbar. They are posted to the bar so the same
+            // action works with the Rust shell and with Explorer's taskbar hidden by topbar.
+            let win_only = held(VK_LWIN) && !held(VK_CONTROL) && !held(VK_MENU);
+            if win_only && [b'A', b'N', b'K', b'P', b'U', b'L'].into_iter().map(u32::from).any(|vk| vk == k.vkCode)
+                && !held(VK_SHIFT)
+            {
+                if down0 {
+                    WIN_ALONE.store(false, Relaxed);
+                    keybd_event(0xE8, 0, 0, 0);
+                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    let message = match k.vkCode {
+                        x if x == b'A' as u32 => WIN_QUICK,
+                        x if x == b'N' as u32 => WIN_CAL,
+                        x if x == b'K' as u32 => WIN_CONNECT,
+                        x if x == b'P' as u32 => WIN_PROJECT,
+                        x if x == b'U' as u32 => WIN_ACCESS,
+                        _ => WIN_LOCK,
+                    };
+                    PostMessageW(BAR.load(Relaxed) as HWND, message, 0, 0);
+                }
+                return 1;
+            }
+            if win_only && k.vkCode == VK_TAB as u32 && !held(VK_SHIFT) {
+                if down0 {
+                    WIN_ALONE.store(false, Relaxed);
+                    keybd_event(0xE8, 0, 0, 0);
+                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    if WIN_TASK_SWITCHING.swap(true, Relaxed) {
+                        PostMessageW(BAR.load(Relaxed) as HWND, ALT_TAB, 0, 0);
+                    } else {
+                        PostMessageW(BAR.load(Relaxed) as HWND, WIN_TASK, 0, 0);
+                    }
+                }
+                return 1;
+            }
+            if win_only && k.vkCode == b'M' as u32 {
+                if down0 {
+                    WIN_ALONE.store(false, Relaxed);
+                    keybd_event(0xE8, 0, 0, 0);
+                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    PostMessageW(BAR.load(Relaxed) as HWND, if held(VK_SHIFT) { WIN_RESTORE_ALL } else { WIN_MIN_ALL }, 0, 0);
+                }
+                return 1;
+            }
+            if win_only && k.vkCode == VK_HOME as u32 && !held(VK_SHIFT) {
+                if down0 {
+                    WIN_ALONE.store(false, Relaxed);
+                    keybd_event(0xE8, 0, 0, 0);
+                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    PostMessageW(BAR.load(Relaxed) as HWND, WIN_MIN_EXCEPT, 0, 0);
+                }
+                return 1;
+            }
+            if held(VK_LWIN) && !held(VK_CONTROL) && !held(VK_MENU) && matches!(k.vkCode as u16, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) {
+                if down0 {
+                    WIN_ALONE.store(false, Relaxed);
+                    keybd_event(0xE8, 0, 0, 0);
+                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    if held(VK_SHIFT) && matches!(k.vkCode as u16, VK_LEFT | VK_RIGHT) {
+                        PostMessageW(BAR.load(Relaxed) as HWND, WIN_MOVE_MONITOR, (k.vkCode == VK_RIGHT as u32) as usize, 0);
+                    } else if !held(VK_SHIFT) {
+                        PostMessageW(BAR.load(Relaxed) as HWND, WIN_SNAP, k.vkCode as usize, 0);
+                    }
                 }
                 return 1;
             }
@@ -183,7 +300,11 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 return 1;
             }
             if SWITCHING.load(Relaxed) {
+                if WIN_TASK_SWITCHING.load(Relaxed) && k.vkCode == VK_TAB as u32 {
+                    return 1;
+                }
                 if k.vkCode == VK_ESCAPE as u32 && down {
+                    WIN_TASK_SWITCHING.store(false, Relaxed);
                     SWITCHING.store(false, Relaxed);
                     PostMessageW(bar, ALT_UP, 1, 0);
                     return 1;
@@ -197,6 +318,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                             VK_DELETE => { PostMessageW(bar, ALT_UP, 2, 0); }
                             _ => {
                                 // Enter: switch now; the Alt release afterwards must not open the menu bar
+                                WIN_TASK_SWITCHING.store(false, Relaxed);
                                 SWITCHING.store(false, Relaxed);
                                 PostMessageW(bar, ALT_UP, 0, 0);
                                 keys(&[0xE8]);
@@ -226,6 +348,9 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                     if sent {
                         return 1; // not sent (UIPI, secure desktop): the real release must get through
                     }
+                } else if WIN_TASK_SWITCHING.swap(false, Relaxed) {
+                    SWITCHING.store(false, Relaxed);
+                    PostMessageW(BAR.load(Relaxed) as HWND, ALT_UP, 0, 0);
                 }
             } else if down {
                 WIN_ALONE.store(false, Relaxed); // Win+something else: a shortcut, not a Start press
@@ -237,7 +362,15 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
 
 #[cfg(test)]
 mod tests {
-    use super::stuck_win;
+    use super::{modifier_bits, stuck_win, MOD_LSHIFT, MOD_LWIN, MOD_RALT, MOD_RCTRL, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU};
+
+    #[test]
+    fn hook_modifier_bits_cover_each_side() {
+        assert_eq!(modifier_bits(VK_LWIN as u32), MOD_LWIN);
+        assert_eq!(modifier_bits(VK_LSHIFT as u32), MOD_LSHIFT);
+        assert_eq!(modifier_bits(VK_RCONTROL as u32), MOD_RCTRL);
+        assert_eq!(modifier_bits(VK_RMENU as u32), MOD_RALT);
+    }
 
     #[test]
     fn only_a_released_win_key_is_stuck() {
