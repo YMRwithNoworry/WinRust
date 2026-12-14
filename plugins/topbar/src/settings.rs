@@ -314,6 +314,10 @@ unsafe fn rows(s: usize) -> Vec<Row> {
                     flip(Opt::MemWidget);
                     crate::widgets::poll();
                 })),
+                toggle(t!("Скорость сети", "Network speed", ja: "ネットワーク速度", pt: "Velocidade da rede", zh: "网络速度"), crate::opt(Opt::NetWidget) != 0, tb(|| {
+                    flip(Opt::NetWidget);
+                    crate::widgets::poll();
+                })),
             ]
         }
         4 => vec![
