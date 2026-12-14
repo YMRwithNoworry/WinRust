@@ -1,13 +1,13 @@
 //! Bluetooth and airplane mode through Windows.Devices.Radios / Devices.Enumeration (no admin, no Settings app): the radio switch,
-//! paired devices with their connection state, pairing a nearby device and removing a paired one. The WinRT calls wait, so they
-//! run in a thread and leave their result in `STATE`, which the window reads on its next refresh.
+//! paired devices with their connection state, pairing and connecting a nearby device, and removing a paired one. The WinRT calls
+//! wait, so they run in a thread and leave their result in `STATE`, which the window reads on its next refresh.
 use std::{
     collections::{BTreeMap, HashSet},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::{
     Devices::{
@@ -16,6 +16,14 @@ use windows::{
         Radios::{Radio, RadioKind, RadioState},
     },
     Foundation::TypedEventHandler,
+    Win32::{
+        Devices::Bluetooth::{
+            BluetoothFindDeviceClose, BluetoothFindFirstDevice, BluetoothFindFirstRadio, BluetoothFindNextDevice, BluetoothFindRadioClose,
+            BluetoothGetDeviceInfo, BluetoothSetServiceState, BLUETOOTH_DEVICE_INFO, BLUETOOTH_DEVICE_SEARCH_PARAMS,
+            BLUETOOTH_FIND_RADIO_PARAMS, BLUETOOTH_SERVICE_DISABLE, BLUETOOTH_SERVICE_ENABLE,
+        },
+        Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, ERROR_NOT_FOUND, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SUCCESS, ERROR_TIMEOUT, HANDLE},
+    },
     core::{HSTRING, Interface},
 };
 
@@ -39,6 +47,14 @@ pub struct State {
 static STATE: Mutex<State> = Mutex::new(State { bt: None, air: None, paired: vec![], nearby: vec![], scanning: false, note: String::new() });
 static BUSY: AtomicBool = AtomicBool::new(false);
 const SCAN_TIME: Duration = Duration::from_secs(10);
+const CONNECT_TIME: Duration = Duration::from_secs(8);
+const DISCONNECT_TIME: Duration = Duration::from_secs(4);
+const E_INVALIDARG: u32 = 0x8007_0057;
+
+const AUDIO_SINK_SERVICE: windows::core::GUID = windows::core::GUID::from_u128(0x0000110b_0000_1000_8000_00805f9b34fb);
+const HEADSET_SERVICE: windows::core::GUID = windows::core::GUID::from_u128(0x00001108_0000_1000_8000_00805f9b34fb);
+const HANDS_FREE_SERVICE: windows::core::GUID = windows::core::GUID::from_u128(0x0000111e_0000_1000_8000_00805f9b34fb);
+const AUDIO_SERVICES: &[windows::core::GUID] = &[AUDIO_SINK_SERVICE, HEADSET_SERVICE, HANDS_FREE_SERVICE];
 
 pub fn state() -> State {
     STATE.lock().map(|s| s.clone()).unwrap_or_default()
@@ -83,6 +99,173 @@ fn list(paired: bool) -> Vec<Dev> {
         .collect();
     sort_devices(&mut out);
     out
+}
+
+fn winrt_code(error: windows::core::Error) -> u32 {
+    error.code().0 as u32
+}
+
+fn radio() -> Result<HANDLE, u32> {
+    let params = BLUETOOTH_FIND_RADIO_PARAMS { dwSize: std::mem::size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32 };
+    let mut handle = HANDLE::default();
+    let found = unsafe { BluetoothFindFirstRadio(&params, &mut handle) }.map_err(winrt_code)?;
+    let _ = unsafe { BluetoothFindRadioClose(found) };
+    (!handle.is_invalid()).then_some(handle).ok_or(ERROR_NOT_FOUND.0)
+}
+
+fn device_address(info: &BLUETOOTH_DEVICE_INFO) -> u64 {
+    unsafe { info.Address.Anonymous.ullLong }
+}
+
+fn search_device(handle: HANDLE, address: u64) -> Result<BLUETOOTH_DEVICE_INFO, u32> {
+    let params = BLUETOOTH_DEVICE_SEARCH_PARAMS {
+        dwSize: std::mem::size_of::<BLUETOOTH_DEVICE_SEARCH_PARAMS>() as u32,
+        fReturnAuthenticated: true.into(),
+        fReturnRemembered: true.into(),
+        fReturnConnected: true.into(),
+        hRadio: handle,
+        ..Default::default()
+    };
+    let mut info = BLUETOOTH_DEVICE_INFO { dwSize: std::mem::size_of::<BLUETOOTH_DEVICE_INFO>() as u32, ..Default::default() };
+    let found = unsafe { BluetoothFindFirstDevice(&params, &mut info) }.map_err(winrt_code)?;
+    let mut result = None;
+    loop {
+        if device_address(&info) == address {
+            result = Some(info);
+            break;
+        }
+        if unsafe { BluetoothFindNextDevice(found, &mut info) }.is_err() {
+            break;
+        }
+    }
+    let _ = unsafe { BluetoothFindDeviceClose(found) };
+    result.ok_or(ERROR_NOT_FOUND.0)
+}
+
+fn device_info(handle: HANDLE, address: u64) -> Result<BLUETOOTH_DEVICE_INFO, u32> {
+    let mut info = BLUETOOTH_DEVICE_INFO { dwSize: std::mem::size_of::<BLUETOOTH_DEVICE_INFO>() as u32, ..Default::default() };
+    unsafe {
+        info.Address.Anonymous.ullLong = address;
+        let code = BluetoothGetDeviceInfo(Some(handle), &mut info);
+        if code == ERROR_SUCCESS.0 {
+            Ok(info)
+        } else {
+            search_device(handle, address).map_err(|_| code)
+        }
+    }
+}
+
+fn set_service(handle: HANDLE, info: &BLUETOOTH_DEVICE_INFO, service: &windows::core::GUID, flags: u32) -> u32 {
+    unsafe { BluetoothSetServiceState(Some(handle), info, service, flags) }
+}
+
+fn unsupported_service(code: u32) -> bool {
+    code == ERROR_NOT_FOUND.0 || code == ERROR_SERVICE_DOES_NOT_EXIST.0
+}
+
+fn retry_service_state(code: u32) -> bool {
+    code == ERROR_INVALID_PARAMETER.0 || code == E_INVALIDARG
+}
+
+fn enable_service(handle: HANDLE, info: &BLUETOOTH_DEVICE_INFO, service: &windows::core::GUID) -> Result<bool, u32> {
+    let disabled = set_service(handle, info, service, BLUETOOTH_SERVICE_DISABLE);
+    if unsupported_service(disabled) {
+        return Ok(false);
+    }
+    if disabled != ERROR_SUCCESS.0 && !retry_service_state(disabled) {
+        return Err(disabled);
+    }
+    let enabled = set_service(handle, info, service, BLUETOOTH_SERVICE_ENABLE);
+    if enabled == ERROR_SUCCESS.0 {
+        Ok(true)
+    } else if unsupported_service(enabled) {
+        Ok(false)
+    } else {
+        Err(enabled)
+    }
+}
+
+fn connected(id: &str) -> bool {
+    BluetoothDevice::FromIdAsync(&HSTRING::from(id))
+        .and_then(|a| a.join())
+        .and_then(|d| d.ConnectionStatus())
+        .is_ok_and(|status| status.0 == 1)
+}
+
+fn wait_for(id: &str, expected: bool, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if connected(id) == expected {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    connected(id) == expected
+}
+
+/// Requests Windows' classic Bluetooth audio services so a paired headset creates its audio endpoints.
+fn connect_audio(id: &str) -> Result<(), u32> {
+    if connected(id) {
+        return Ok(());
+    }
+    let device = BluetoothDevice::FromIdAsync(&HSTRING::from(id)).and_then(|a| a.join()).map_err(winrt_code)?;
+    let address = device.BluetoothAddress().map_err(winrt_code)?;
+    let handle = radio()?;
+    let info = match device_info(handle, address) {
+        Ok(info) => info,
+        Err(code) => {
+            let _ = unsafe { CloseHandle(handle) };
+            return Err(code);
+        }
+    };
+    let mut enabled = false;
+    let mut last_error = ERROR_NOT_FOUND.0;
+    for service in AUDIO_SERVICES {
+        match enable_service(handle, &info, service) {
+            Ok(true) => {
+                enabled = true;
+                break;
+            }
+            Ok(false) => {}
+            Err(code) => last_error = code,
+        }
+    }
+    let _ = unsafe { CloseHandle(handle) };
+    if !enabled {
+        return Err(last_error);
+    }
+    wait_for(id, true, CONNECT_TIME).then_some(()).ok_or(ERROR_TIMEOUT.0)
+}
+
+fn disconnect_audio(id: &str) -> Result<(), u32> {
+    if !connected(id) {
+        return Ok(());
+    }
+    let device = BluetoothDevice::FromIdAsync(&HSTRING::from(id)).and_then(|a| a.join()).map_err(winrt_code)?;
+    let address = device.BluetoothAddress().map_err(winrt_code)?;
+    let handle = radio()?;
+    let info = match device_info(handle, address) {
+        Ok(info) => info,
+        Err(code) => {
+            let _ = unsafe { CloseHandle(handle) };
+            return Err(code);
+        }
+    };
+    let mut changed = false;
+    let mut last_error = ERROR_NOT_FOUND.0;
+    for service in AUDIO_SERVICES {
+        let code = set_service(handle, &info, service, BLUETOOTH_SERVICE_DISABLE);
+        if code == ERROR_SUCCESS.0 {
+            changed = true;
+        } else if !unsupported_service(code) && !retry_service_state(code) {
+            last_error = code;
+        }
+    }
+    let _ = unsafe { CloseHandle(handle) };
+    if !changed {
+        return Err(last_error);
+    }
+    wait_for(id, false, DISCONNECT_TIME).then_some(()).ok_or(ERROR_TIMEOUT.0)
 }
 
 fn sort_devices(out: &mut [Dev]) {
@@ -256,6 +439,39 @@ pub fn scan(done: impl FnOnce() + Send + 'static) {
     });
 }
 
+fn connection_message(name: &str, connecting: bool, result: Result<(), u32>) -> String {
+    match (connecting, result) {
+        (true, Ok(())) => tf!("Bluetooth «{}» подключён", "Bluetooth device \"{}\" connected", ja: "Bluetooth「{}」に接続しました", pt: "Dispositivo Bluetooth \"{}\" conectado", zh: "蓝牙设备“{}”已连接", name),
+        (false, Ok(())) => tf!("Bluetooth «{}» отключён", "Bluetooth device \"{}\" disconnected", ja: "Bluetooth「{}」を切断しました", pt: "Dispositivo Bluetooth \"{}\" desconectado", zh: "蓝牙设备“{}”已断开", name),
+        (true, Err(code)) => tf!("Bluetooth «{}» не подключён (код {})", "Bluetooth device \"{}\" could not connect (code {})", ja: "Bluetooth「{}」に接続できませんでした (コード {})", pt: "Não foi possível conectar o dispositivo Bluetooth \"{}\" (código {})", zh: "蓝牙设备“{}”无法连接（错误码 {}）", name, code),
+        (false, Err(code)) => tf!("Bluetooth «{}» не отключён (код {})", "Bluetooth device \"{}\" could not disconnect (code {})", ja: "Bluetooth「{}」を切断できませんでした (コード {})", pt: "Não foi possível desconectar o dispositivo Bluetooth \"{}\" (código {})", zh: "蓝牙设备“{}”无法断开（错误码 {}）", name, code),
+    }
+}
+
+/// Connects the audio services of a paired classic Bluetooth device.
+pub fn connect(id: String, done: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        let name = state().paired.iter().find(|d| d.id == id).map(|d| d.name.clone()).unwrap_or_else(|| id.clone());
+        let result = connect_audio(&id);
+        with(|s| s.note = connection_message(&name, true, result));
+        refresh(|| {});
+        done();
+    });
+}
+
+/// Disconnects the audio services of a paired classic Bluetooth device.
+pub fn disconnect(id: String, done: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        let name = state().paired.iter().find(|d| d.id == id).map(|d| d.name.clone()).unwrap_or_else(|| id.clone());
+        let result = disconnect_audio(&id);
+        with(|s| s.note = connection_message(&name, false, result));
+        refresh(|| {});
+        done();
+    });
+}
+
 fn pairing_text(code: i32) -> String {
     match DevicePairingResultStatus(code) {
         DevicePairingResultStatus::Paired => t!("Устройство подключено", "Device paired", ja: "デバイスをペアリングしました", pt: "Dispositivo pareado", zh: "设备已配对").into(),
@@ -270,6 +486,7 @@ fn pairing_text(code: i32) -> String {
 /// compared with the device); a device that wants a PIN typed in is reported.
 pub fn pair(id: String, done: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
         let msg = (|| -> windows::core::Result<String> {
             let info = DeviceInformation::CreateFromIdAsync(&HSTRING::from(&id))?.join()?;
             let custom = info.Pairing()?.Custom()?;
@@ -285,7 +502,15 @@ pub fn pair(id: String, done: impl FnOnce() + Send + 'static) {
             }))?;
             let kinds = DevicePairingKinds::ConfirmOnly | DevicePairingKinds::DisplayPin | DevicePairingKinds::ConfirmPinMatch;
             let r = custom.PairAsync(kinds)?.join()?;
-            Ok(pairing_text(r.Status()?.0))
+            let status = r.Status()?.0;
+            if matches!(DevicePairingResultStatus(status), DevicePairingResultStatus::Paired | DevicePairingResultStatus::AlreadyPaired) {
+                match connect_audio(&id) {
+                    Ok(()) => Ok(t!("Устройство подключено", "Device connected", ja: "デバイスを接続しました", pt: "Dispositivo conectado", zh: "设备已连接").into()),
+                    Err(code) => Ok(tf!("Устройство сопряжено, но подключить его не удалось (код {})", "The device was paired, but could not connect (code {})", ja: "ペアリング済みですが接続できませんでした (コード {})", pt: "O dispositivo foi pareado, mas não foi possível conectá-lo (código {})", zh: "设备已配对，但无法连接（错误码 {}）", code)),
+                }
+            } else {
+                Ok(pairing_text(status))
+            }
         })()
         .unwrap_or_else(|e| tf!("Не удалось сопрячь: {}", "Could not pair: {}", ja: "ペアリングできませんでした: {}", pt: "Não foi possível parear: {}", zh: "无法配对：{}", e.message()));
         with(|s| s.note = msg);

@@ -117,7 +117,7 @@ enum Cmd {
     EmptyBin,
     Uninstall(String),
     BtPair(String),
-    BtUnpair(String),
+    BtConnect(String),
     BtScan,
     AppsSort,
     BtFiles(&'static str), // fsquirt.exe -send / -receive
@@ -668,8 +668,12 @@ fn bt_rows() -> Vec<Row> {
             rows.push(Row::Info(t!("Устройства", "Devices", ja: "デバイス", pt: "Dispositivos", zh: "设备").into(), t!("нет", "none", ja: "なし", pt: "nenhum", zh: "无").into()));
         }
         for d in &s.paired {
-            let st = if d.connected { t!("Подключено", "Connected", ja: "接続済み", pt: "Conectado", zh: "已连接") } else { t!("Сопряжено", "Paired", ja: "ペアリング済み", pt: "Pareado", zh: "已配对") };
-            rows.push(Row::Item(d.name.clone(), st.into(), Cmd::BtUnpair(d.id.clone())));
+            let st = if d.connected {
+                t!("Подключено · нажмите, чтобы отключить; ПКМ — забыть", "Connected · click to disconnect; right-click to forget", ja: "接続済み · クリックで切断、右クリックで削除", pt: "Conectado · clique para desconectar; botão direito para esquecer", zh: "已连接 · 点击断开，右键忘记")
+            } else {
+                t!("Сопряжено · нажмите, чтобы подключить; ПКМ — забыть", "Paired · click to connect; right-click to forget", ja: "ペアリング済み · クリックで接続、右クリックで削除", pt: "Pareado · clique para conectar; botão direito para esquecer", zh: "已配对 · 点击连接，右键忘记")
+            };
+            rows.push(Row::Item(d.name.clone(), st.into(), Cmd::BtConnect(d.id.clone())));
         }
         rows.push(head(t!("Устройства поблизости", "Nearby devices", ja: "近くのデバイス", pt: "Dispositivos próximos", zh: "附近的设备")));
         rows.push(Row::Item(t!("Найти устройства", "Find devices", ja: "デバイスを検索", pt: "Procurar dispositivos", zh: "查找设备").into(), if s.scanning { t!("поиск…", "searching…", ja: "検索中…", pt: "procurando…", zh: "正在搜索…").into() } else { String::new() }, Cmd::BtScan));
@@ -1487,11 +1491,6 @@ unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                     say(if ext::uninstall(&c) { tf!("Запущено удаление «{}»", "Uninstalling \"{}\"", ja: "「{}」をアンインストールしています", pt: "Desinstalando \"{}\"", zh: "正在卸载“{}”", label) } else { tf!("Не удалось запустить удаление «{}»", "Could not start uninstalling \"{}\"", ja: "「{}」のアンインストールを開始できませんでした", pt: "Não foi possível iniciar a desinstalação de \"{}\"", zh: "无法开始卸载“{}”", label) });
                 }
             }
-            Cmd::BtUnpair(id) => {
-                if once_more(label) {
-                    bt::unpair(id, ping);
-                }
-            }
             c => {
                 APP.with_borrow_mut(|a| a.armed = None);
                 match c {
@@ -1525,6 +1524,16 @@ unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                         say(t!("Сопряжение…", "Pairing…", ja: "ペアリング中…", pt: "Pareando…", zh: "正在配对…").into());
                         bt::pair(id, ping);
                     }
+                    Cmd::BtConnect(id) => {
+                        let connected = bt::state().paired.iter().find(|d| d.id == id).is_some_and(|d| d.connected);
+                        if connected {
+                            say(t!("Отключение Bluetooth…", "Disconnecting Bluetooth…", ja: "Bluetooth を切断中…", pt: "Desconectando o Bluetooth…", zh: "正在断开蓝牙…").into());
+                            bt::disconnect(id, ping);
+                        } else {
+                            say(t!("Подключение Bluetooth…", "Connecting Bluetooth…", ja: "Bluetooth に接続中…", pt: "Conectando o Bluetooth…", zh: "正在连接蓝牙…").into());
+                            bt::connect(id, ping);
+                        }
+                    }
                     Cmd::BtScan => {
                         bt::scan(ping);
                         ping();
@@ -1546,7 +1555,7 @@ unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                         wu::install(ping);
                         ping();
                     }
-                    Cmd::Uninstall(_) | Cmd::BtUnpair(_) => {}
+                    Cmd::Uninstall(_) => {}
                 }
             }
         }
@@ -1763,6 +1772,46 @@ unsafe fn wifi_click(hwnd: HWND, n: wifi::Net) {
             (None, None) => APP.with_borrow_mut(|a| a.msg = Some(t!("Эта сеть входит сертификатом: такие сети не поддерживаются", "This network signs in with a certificate: not supported", ja: "このネットワークは証明書でサインインします: 非対応です", pt: "Esta rede entra com um certificado: sem suporte", zh: "此网络使用证书登录：不支持").into())),
         }
         SetTimer(hwnd, 2, 1500, None); // look again soon: the list changes as the connection goes
+    }
+}
+
+/// Right click on a paired Bluetooth device: connect, disconnect, or forget it.
+unsafe fn bt_menu(hwnd: HWND, x: i32, y: i32) {
+    unsafe {
+        let hit = APP.with_borrow(|a| {
+            (x >= a.dpi * SIDE / 96).then(|| row_at_scrolled(a, y)).flatten().and_then(|i| match a.pages.get(a.page)?.rows.get(i)? {
+                Row::Item(_, _, Cmd::BtConnect(id)) => Some(id.clone()),
+                _ => None,
+            })
+        });
+        let Some(id) = hit else { return };
+        let device = bt::state().paired.into_iter().find(|d| d.id == id);
+        let Some(device) = device else { return };
+        let (connect, disconnect, forget) = (
+            wide(t!("Подключить", "Connect", ja: "接続", pt: "Conectar", zh: "连接")),
+            wide(t!("Отключить", "Disconnect", ja: "切断", pt: "Desconectar", zh: "断开连接")),
+            wide(t!("Забыть устройство", "Forget device", ja: "デバイスを削除", pt: "Esquecer dispositivo", zh: "忘记设备")),
+        );
+        let m = CreatePopupMenu();
+        AppendMenuW(m, MF_STRING, 1, if device.connected { disconnect.as_ptr() } else { connect.as_ptr() });
+        AppendMenuW(m, MF_STRING, 2, forget.as_ptr());
+        let mut pt = POINT { x, y };
+        ClientToScreen(hwnd, &mut pt);
+        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, null());
+        DestroyMenu(m);
+        match cmd {
+            1 if device.connected => {
+                APP.with_borrow_mut(|a| a.msg = Some(t!("Отключение Bluetooth…", "Disconnecting Bluetooth…", ja: "Bluetooth を切断中…", pt: "Desconectando o Bluetooth…", zh: "正在断开蓝牙…").into()));
+                bt::disconnect(id, ping);
+            }
+            1 => {
+                APP.with_borrow_mut(|a| a.msg = Some(t!("Подключение Bluetooth…", "Connecting Bluetooth…", ja: "Bluetooth に接続中…", pt: "Conectando o Bluetooth…", zh: "正在连接蓝牙…").into()));
+                bt::connect(id, ping);
+            }
+            2 => bt::unpair(id, ping),
+            _ => return,
+        }
+        InvalidateRect(hwnd, null(), 0);
     }
 }
 
@@ -2093,6 +2142,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 0
             }
             WM_RBUTTONUP => {
+                bt_menu(hwnd, (lp & 0xFFFF) as i16 as i32, (lp >> 16) as i16 as i32);
                 wifi_menu(hwnd, (lp & 0xFFFF) as i16 as i32, (lp >> 16) as i16 as i32);
                 0
             }
