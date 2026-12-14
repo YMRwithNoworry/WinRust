@@ -93,7 +93,8 @@ pub(crate) unsafe fn update(main: HWND) {
     if list.is_empty() {
         return;
     }
-    let covered = fg_covers(main).map(|m| [m.left, m.top, m.right, m.bottom]);
+    let desktop_action = DESKTOP_ACTION.load(Relaxed);
+    let covered = (!desktop_action).then(|| fg_covers(main)).flatten().map(|m| [m.left, m.top, m.right, m.bottom]);
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
     for (w, m) in list {
@@ -101,7 +102,7 @@ pub(crate) unsafe fn update(main: HWND) {
         let b = bar_rect(m, height(), at_top());
         let edge = if at_top() { pt.y <= m[1] } else { pt.y >= m[3] - 1 };
         let over = pt.x >= b[0] && pt.x < b[2] && (edge || (shown && pt.y >= b[1] && pt.y < b[3]));
-        let show = covered != Some(m) && (!i18n::style::autohide() || over || fly::any_open());
+        let show = desktop_action || (covered != Some(m) && (!i18n::style::autohide() || over || fly::any_open()));
         if show != shown {
             if show {
                 SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);

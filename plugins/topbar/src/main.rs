@@ -167,6 +167,7 @@ const ALT_UP: u32 = WM_APP + 12; // posted by the keyboard hook: Alt released wh
 static SWITCHING: AtomicBool = AtomicBool::new(false); // Alt+Tab switcher open (the hook thread reads it)
 static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 static DESK_HIDE: AtomicBool = AtomicBool::new(false); // the desktop in front and the pointer away from the bar for 2 s
+static DESKTOP_ACTION: AtomicBool = AtomicBool::new(false); // Win+D is minimizing or restoring windows
 static WIN_ALONE: AtomicBool = AtomicBool::new(false);
 static BAR: AtomicIsize = AtomicIsize::new(0); // the bar window, for the hook thread
 const WIN_NUM: u32 = WM_APP + 15; // posted by the keyboard hook: Win+1..9 (wp 0..8) = the n-th button of the bar
@@ -189,6 +190,7 @@ const WIN_RESTORE_ALL: u32 = WM_APP + 29; // Win+Shift+M: restore minimized wind
 const WIN_MIN_EXCEPT: u32 = WM_APP + 30; // Win+Home: minimize all windows except the foreground one
 const WIN_SNAP: u32 = WM_APP + 31; // Win+Arrow: snap, restore or minimize the foreground window
 const WIN_MOVE_MONITOR: u32 = WM_APP + 32; // Win+Shift+Left/Right: move the foreground window between monitors
+const WIN_DESKTOP: u32 = WM_APP + 33; // reshell: Win+D is showing or restoring the desktop (wp 1 while active)
 static EXPLORER_UP: AtomicBool = AtomicBool::new(true); // explorer's taskbar exists (it handles PrtSc itself then); refreshed by the bar
 static SHELL_EXPLORER: AtomicBool = AtomicBool::new(true); // Explorer is the shell, even without a taskbar of its own
 
@@ -2464,8 +2466,14 @@ unsafe fn bar_anim(hwnd: HWND) {
 }
 
 unsafe fn bar_step(hwnd: HWND) {
-    // hides for a fullscreen game or video, and with "auto-hide" on while the pointer is away (never otherwise: not over the desktop, not in any style)
-    let target = if FULLSCREEN.load(Relaxed) || (i18n::style::autohide() && DESK_HIDE.load(Relaxed)) { 0.0 } else { 1.0 };
+    // A panel or the show-desktop transition keeps the bar visible while a fullscreen state is settling.
+    let target = if DESKTOP_ACTION.load(Relaxed) || fly::any_open() {
+        1.0
+    } else if FULLSCREEN.load(Relaxed) || (i18n::style::autohide() && DESK_HIDE.load(Relaxed)) {
+        0.0
+    } else {
+        1.0
+    };
     let now = now_ms();
     let dt = now.saturating_sub(BAR_T.replace(now)).min(50) as f32;
     let p = BAR_P.get();
@@ -2584,7 +2592,8 @@ unsafe fn tray_in_use() -> bool {
 
 unsafe fn fs_update(hwnd: HWND) {
     second::update(hwnd);
-    let fs = fs_settled(fullscreen_now(hwnd));
+    let desktop_action = DESKTOP_ACTION.load(Relaxed);
+    let fs = if desktop_action { false } else { fs_settled(fullscreen_now(hwnd)) };
     // a fullscreen game keeps the screen: the pointer at the bottom edge does not bring the bar (games park it at the
     // edges all the time); Win opens Start, which brings the bar with it
     let mut pt = POINT { x: 0, y: 0 };
@@ -2599,7 +2608,7 @@ unsafe fn fs_update(hwnd: HWND) {
     if fs || !(i18n::style::autohide() || dock_covered()) || fly::any_open() || over || tray_in_use() {
         DESK_T.set(now);
     }
-    let desk = !fs && now.saturating_sub(DESK_T.get()) >= match opt(Opt::HideDelay) { 0 => 2000, ms => ms as u64 }; // #321
+    let desk = !desktop_action && !fs && now.saturating_sub(DESK_T.get()) >= match opt(Opt::HideDelay) { 0 => 2000, ms => ms as u64 }; // #321
     if DESK_HIDE.swap(desk, Relaxed) != desk {
         bar_anim(hwnd);
     }
@@ -4319,7 +4328,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             InvalidateRect(hwnd, null(), 0);
         }
         WM_TIMER if wp == 5 => bar_step(hwnd),
-        WIN_START => fly::toggle(fly::Kind::Start),
+        WIN_DESKTOP => {
+            DESKTOP_ACTION.store(wp != 0, Relaxed);
+            if wp != 0 {
+                DESK_HIDE.store(false, Relaxed);
+                DESK_T.set(now_ms());
+            }
+            fs_update(hwnd);
+            bar_anim(hwnd);
+        }
+        WIN_START => {
+            fly::toggle(fly::Kind::Start);
+            fs_update(hwnd);
+            bar_anim(hwnd);
+        }
         ALT_TAB => alt_tab(wp == 1),
         WIN_NUM => win_num(wp),
         WIN_X => start_menu(),
