@@ -152,6 +152,7 @@ const KEYB: i32 = -17; // touch keyboard button, in the same pill (#195)
 const SYS_LANG: i32 = 52; // the input-language icon and label's slot
 const SYS_LANG_ICON: i32 = 18; // the language glyph at the left of the current layout tag
 const SYS_WIFI: i32 = 32; // the wifi icon's slot
+const SYS_GAP: i32 = 6; // air between the network, volume and battery slots
 const SYS_VOL: i32 = 22; // the volume glyph
 const SYS_BAT_W: i32 = 22; // the battery itself
 const SYS_BAT_PCT: i32 = 40; // the percentage next to it
@@ -378,10 +379,30 @@ fn bar_h() -> i32 {
     let d = [-6, 0, 8][i18n::style::bar_size() as usize % 3]; // small / normal / large
     if vert() { sc(60 + d) } else { sc(BAR_H + d) }
 }
-/// The width of the right group: exactly what paint() draws at those offsets. A wider slot was a hole between the
-/// volume icon and the clock (and a click on empty space opened the battery panel).
+/// The width of the right group: exactly what paint() draws at those offsets, including the air between icons.
 fn sys_w() -> i32 {
-    sc(SYS_LANG + SYS_WIFI + SYS_VOL + SYS_END + if BAT.get().0 >= 0 { SYS_BAT } else { 0 })
+    sc(SYS_LANG) + sc(SYS_WIFI) + sc(SYS_GAP) + sc(SYS_VOL) + sc(SYS_END) + if BAT.get().0 >= 0 { sc(SYS_GAP) + sc(SYS_BAT) } else { 0 }
+}
+fn sys_hit(d: i32, has_battery: bool) -> i32 {
+    let lang_end = sc(SYS_LANG);
+    let wifi_end = lang_end + sc(SYS_WIFI);
+    let vol_start = wifi_end + sc(SYS_GAP);
+    let vol_end = vol_start + sc(SYS_VOL);
+    if d < 0 {
+        NONE
+    } else if d < lang_end {
+        LANG
+    } else if d < wifi_end {
+        WIFI_I
+    } else if d < vol_start {
+        NONE
+    } else if d < vol_end {
+        VOL_I
+    } else if has_battery && d >= vol_end + sc(SYS_GAP) && d < vol_end + sc(SYS_GAP) + sc(SYS_BAT) {
+        BAT_I
+    } else {
+        NONE
+    }
 }
 /// Width and height of `s` in the font `f` of `dc`.
 unsafe fn text_size(dc: HDC, f: HFONT, s: &str) -> (i32, i32) {
@@ -2317,8 +2338,7 @@ unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> i32 {
     }
     if x >= l.sys.0 {
         let d = x - l.sys.0;
-        let (lw, ww) = (sc(SYS_LANG), sc(SYS_WIFI));
-        return if d < lw { LANG } else if d < lw + ww { WIFI_I } else if d < lw + ww + sc(SYS_VOL) { VOL_I } else if BAT.get().0 >= 0 { BAT_I } else { NONE };
+        return sys_hit(d, BAT.get().0 >= 0);
     }
     if x >= l.wid.0 {
         return NONE; // a widget is text only
@@ -2956,20 +2976,20 @@ unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     SelectObject(dc, f_glyph);
     let (vol, muted) = VOL.get();
     let vg = if muted || vol == 0 { "\u{E74F}" } else if vol < 34 { "\u{E993}" } else if vol < 67 { "\u{E994}" } else { "\u{E995}" };
-    let y1 = y0 + sc(SYS_WIFI);
+    let y1 = y0 + sc(SYS_WIFI) + sc(SYS_GAP);
     text(dc, vg, cell(y1, sc(SYS_VOL)), if muted { BAD } else { pal().text }, DT_CENTER);
     let (pct, ac) = BAT.get();
     if pct >= 0 {
         let col = if ac { GOOD } else if pct <= 15 { BAD } else { pal().text };
         let (bw, bh) = (icon_sc(SYS_BAT_W), icon_sc(11));
-        let (bx, by) = (cx - bw / 2 - sc(1), y1 + sc(SYS_VOL));
+        let (bx, by) = (cx - bw / 2 - sc(1), y1 + sc(SYS_VOL) + sc(SYS_GAP));
         fill(dc, RECT { left: bx, top: by, right: bx + bw, bottom: by + bh }, col, sc(4));
         fill(dc, RECT { left: bx + sc(1), top: by + sc(1), right: bx + bw - sc(1), bottom: by + bh - sc(1) }, mix(pal().bg, pal().hover, tg), sc(3));
         let fw = ((bw - sc(4)) * pct / 100).max(sc(1));
         fill(dc, RECT { left: bx + sc(2), top: by + sc(2), right: bx + sc(2) + fw, bottom: by + bh - sc(2) }, col, sc(2));
         fill(dc, RECT { left: bx + bw + sc(1), top: by + sc(3), right: bx + bw + sc(3), bottom: by + bh - sc(3) }, col, sc(1));
         SelectObject(dc, f_small);
-        text(dc, &format!("{pct}%"), cell(y1 + sc(SYS_VOL + SYS_BAT_W + 8), sc(18)), pal().text, DT_CENTER);
+        text(dc, &format!("{pct}%"), cell(y1 + sc(SYS_VOL) + sc(SYS_GAP) + sc(SYS_BAT_W) + sc(8), sc(18)), pal().text, DT_CENTER);
     }
 
     let cb = cell(l.clock.0, l.clock.1 - l.clock.0);
@@ -3206,11 +3226,11 @@ unsafe fn paint(hwnd: HWND) {
     SelectObject(dc, f_glyph);
     let (vol, muted) = VOL.get();
     let vg = if muted || vol == 0 { "\u{E74F}" } else if vol < 34 { "\u{E993}" } else if vol < 67 { "\u{E994}" } else { "\u{E995}" };
-    let xv = x + sc(SYS_WIFI);
+    let xv = x + sc(SYS_WIFI) + sc(SYS_GAP);
     text(dc, vg, cell(xv, sc(SYS_VOL)), if muted { BAD } else { pal().text }, DT_CENTER);
     let (pct, ac) = BAT.get();
     if pct >= 0 {
-        let x = xv + sc(SYS_VOL);
+        let x = xv + sc(SYS_VOL) + sc(SYS_GAP);
         let col = if ac { GOOD } else if pct <= 15 { BAD } else { pal().text };
         let (bw, bh) = (icon_sc(SYS_BAT_W), icon_sc(11));
         let by = mid - bh / 2;
@@ -4209,9 +4229,9 @@ unsafe fn tip_cx(l: &Layout, h: i32) -> i32 {
         SHOWDESK => l.clock.1 + sc(3),
         POW_R | POW_S | KEYB => l.power.0 + power_keys().iter().position(|&k| k == h).unwrap_or(0) as i32 * sc(32) + sc(16),
         LANG => l.sys.0 + sc(SYS_LANG / 2),
-        WIFI_I => l.sys.0 + sc(58),
-        VOL_I => l.sys.0 + sc(90),
-        BAT_I => l.sys.0 + sc(130),
+        WIFI_I => l.sys.0 + sc(SYS_LANG) + sc(SYS_WIFI / 2),
+        VOL_I => l.sys.0 + sc(SYS_LANG) + sc(SYS_WIFI) + sc(SYS_GAP) + sc(SYS_VOL / 2),
+        BAT_I => l.sys.0 + sc(SYS_LANG) + sc(SYS_WIFI) + sc(SYS_GAP) + sc(SYS_VOL) + sc(SYS_GAP) + sc(SYS_BAT) / 2,
         t if (TAPP..TAPP + 100).contains(&t) => l.apps.0 + (t - TAPP) * sc(24) + sc(12),
         i => l.btn_pos(i) + l.btn_width(i) / 2,
     }
@@ -4767,16 +4787,31 @@ mod tests {
         }
     }
 
-    /// The right group ends where its last icon ends: a wider slot was the hole between the volume icon and the clock
-    /// (and a battery panel under a click on empty space).
+    /// The right group ends where its last icon ends, with Windows-like air between the system icons.
     #[test]
     fn system_group_is_as_wide_as_it_draws() {
         use super::*;
+        SCALE.set(1.0);
         BAT.set((-1, false)); // a desktop: no battery in the group
-        assert_eq!(sys_w(), SYS_LANG + SYS_WIFI + SYS_VOL + SYS_END);
+        assert_eq!(sys_w(), SYS_LANG + SYS_WIFI + SYS_GAP + SYS_VOL + SYS_END);
         BAT.set((80, false));
-        assert_eq!(sys_w(), SYS_LANG + SYS_WIFI + SYS_VOL + SYS_BAT + SYS_END);
+        assert_eq!(sys_w(), SYS_LANG + SYS_WIFI + SYS_GAP + SYS_VOL + SYS_GAP + SYS_BAT + SYS_END);
         BAT.set((-1, false));
+    }
+
+    #[test]
+    fn system_group_keeps_gaps_outside_click_targets() {
+        use super::*;
+        SCALE.set(1.0);
+        let wifi_end = SYS_LANG + SYS_WIFI;
+        let vol_start = wifi_end + SYS_GAP;
+        let vol_end = vol_start + SYS_VOL;
+        assert_eq!(sys_hit(SYS_LANG, false), WIFI_I);
+        assert_eq!(sys_hit(wifi_end, false), NONE);
+        assert_eq!(sys_hit(vol_start, false), VOL_I);
+        assert_eq!(sys_hit(vol_end, true), NONE);
+        assert_eq!(sys_hit(vol_end + SYS_GAP, true), BAT_I);
+        assert_eq!(sys_hit(vol_end + SYS_GAP + SYS_BAT, true), NONE);
     }
 
     #[test]
