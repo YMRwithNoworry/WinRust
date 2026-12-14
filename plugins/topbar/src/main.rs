@@ -130,7 +130,7 @@ const WARN: u32 = winrust_common::style::WARN;
 const CALLBACK: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3; // not exported under the enabled features
 const NO_WINDOW: u32 = 0x0800_0000;
-const BAR_H: i32 = 40;
+const BAR_H: i32 = 48; // Windows 11's taskbar height at 100%; small / normal / large are 42 / 48 / 56
 // hit-test results. Buttons (Start, pins, windows) are >= 0 in left-to-right order; tray apps are TAPP + index.
 const NONE: i32 = -1;
 const SEARCH: i32 = -10;
@@ -1358,7 +1358,14 @@ unsafe fn lnk_icon(lnk: &[u16], target: &str) -> HICON {
 /// Size app icons are drawn at. Icons are loaded at exactly this size:
 /// a 32 px icon stretched by DrawIconEx comes out jagged.
 fn icon_px() -> i32 {
-    icon_sc(24)
+    sc(app_icon_px(i18n::style::bar_size(), i18n::style::icon_size()))
+}
+
+/// App icon size in logical px. The icon follows the bar size (small / normal / large) while the existing Icons
+/// percentage scales it from Explorer's standard 16 / 24 / 32 px, like Windows 11.
+fn app_icon_px(bar_size: u8, icon_pct: u8) -> i32 {
+    let base = [16, 24, 32][bar_size as usize % 3];
+    ((base as f32 * icon_pct as f32 / 100.0).round() as i32).max(1)
 }
 
 /// Icon of a file, shortcut (its target's icon, no arrow) or shell item ("shell:AppsFolder\<app id>") rendered by the
@@ -3106,7 +3113,7 @@ unsafe fn paint(hwnd: HWND) {
             let ic = if ic.is_null() { b.wins.first().map_or(ic, |&w| icon_of(w)) } else { ic }; // a pin whose icon failed to load (#91)
             let key = b.pin.map(|p| -(p as isize) - 1).or_else(|| b.wins.first().map(|&w| w as isize)).unwrap_or(0);
             if labeled {
-                let isz = (icon_px().min(sc(20)).min((bot - top - sc(8)).max(sc(12))) as f32 * (1.0 - 0.18 * tp) * (0.55 + 0.45 * appear(key))) as i32;
+                let isz = (icon_px().min((bot - top - sc(8)).max(sc(12))) as f32 * (1.0 - 0.18 * tp) * (0.55 + 0.45 * appear(key))) as i32;
                 let ix = x + sc(8);
                 if !ic.is_null() {
                     DrawIconEx(dc, ix, mid - isz / 2 - sc(1) - (sc(1) as f32 * th) as i32, ic, isz, isz, 0, null_mut(), DI_NORMAL);
@@ -4724,6 +4731,15 @@ mod tests {
         let a = super::bar_fonts_key(1.0, "Segoe UI Variable", "Segoe Fluent Icons", 60);
         let b = super::bar_fonts_key(1.0, "Segoe UI Variable", "Segoe Fluent Icons", 100);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn app_icons_are_windows_11_sized_at_the_default_percentage() {
+        assert_eq!(super::app_icon_px(0, 100), 16);
+        assert_eq!(super::app_icon_px(1, 100), 24);
+        assert_eq!(super::app_icon_px(2, 100), 32);
+        assert_eq!(super::app_icon_px(1, 60), 14);
+        assert_eq!(super::app_icon_px(1, 50), 12);
     }
 
     #[test]

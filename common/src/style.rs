@@ -473,7 +473,7 @@ pub fn save_themes(t: &[Theme]) {
 pub fn reset_all() {
     set_side(Side::Bottom);
     set_bar_size(1);
-    set_icon_size(60);
+    set_icon_size(100);
     set_autohide(false);
     set_align_left(false);
     set_start_left(false);
@@ -692,18 +692,18 @@ fn icon_size_file() -> Option<PathBuf> {
     std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join("WinRust").join("icon-size.txt"))
 }
 
-static ICON_SIZE: AtomicU8 = AtomicU8::new(60);
+static ICON_SIZE: AtomicU8 = AtomicU8::new(100);
 static ICON_SIZE_AT: AtomicU64 = AtomicU64::new(0);
 
 fn valid_icon_size(v: u8) -> Option<u8> {
     (50..=100).contains(&v).then_some(v).filter(|v| v % 10 == 0)
 }
 
-/// Icon size as a percentage of the original, 60 by default. Re-read once a second.
+/// Icon size as a percentage of the standard Windows 11 size, 100 by default. Re-read once a second.
 pub fn icon_size() -> u8 {
     if now_ms().saturating_sub(ICON_SIZE_AT.load(Relaxed)) > 1000 {
         let v = icon_size_file().and_then(|f| std::fs::read_to_string(f).ok())
-            .and_then(|s| s.trim().parse::<u8>().ok()).and_then(valid_icon_size).unwrap_or(60);
+            .and_then(|s| s.trim().parse::<u8>().ok()).and_then(valid_icon_size).unwrap_or(100);
         ICON_SIZE.store(v, Relaxed);
         ICON_SIZE_AT.store(now_ms(), Relaxed);
     }
@@ -711,7 +711,7 @@ pub fn icon_size() -> u8 {
 }
 
 pub fn set_icon_size(v: u8) {
-    let v = valid_icon_size(v).unwrap_or(60);
+    let v = valid_icon_size(v).unwrap_or(100);
     ICON_SIZE.store(v, Relaxed);
     ICON_SIZE_AT.store(now_ms(), Relaxed);
     if let Some(f) = icon_size_file() {

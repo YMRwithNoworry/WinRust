@@ -330,7 +330,7 @@ unsafe fn paint(hwnd: HWND) {
             };
             let ic = if ic.is_null() { b.wins.first().map_or(ic, |&w| icon_of(w)) } else { ic };
             if labeled {
-                let isz = icon_px().min(sc(20)).min((bot - top - sc(8)).max(sc(12)));
+                let isz = icon_px().min((bot - top - sc(8)).max(sc(12)));
                 let ix = x + sc(8);
                 if !ic.is_null() {
                     DrawIconEx(dc, ix, mid - isz / 2 - sc(1), ic, isz, isz, 0, null_mut(), DI_NORMAL);

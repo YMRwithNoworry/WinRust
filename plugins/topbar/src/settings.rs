@@ -259,6 +259,7 @@ unsafe fn rows(s: usize) -> Vec<Row> {
                 head(t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小")),
                 choice(t!("Панель", "Bar", ja: "バー", pt: "Barra", zh: "任务栏"), &sizes, st::bar_size(), |n| {
                     st::set_bar_size(n);
+                    reload_icons();
                     relook(true);
                 }),
                 choice(t!("Значки", "Icons", ja: "アイコン", pt: "Ícones", zh: "图标"), &icons, st::icon_size(), |v| {
@@ -361,6 +362,7 @@ unsafe fn rows(s: usize) -> Vec<Row> {
                 ..Row::new(t!("Сбросить всё по умолчанию", "Reset everything to defaults", ja: "すべて初期設定に戻す", pt: "Restaurar tudo ao padrão", zh: "将所有设置恢复默认"), Kind::Danger, |_| {
                     i18n::style::reset_all();
                     crate::OPTS.iter().for_each(|o| crate::set_opt(o.0, 0));
+                    reload_icons();
                     relook(true);
                 })
             },
