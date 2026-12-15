@@ -183,9 +183,15 @@ const PLUGINS: &[Plugin] = &[
 static BUSY: AtomicBool = AtomicBool::new(false);
 static JOB: AtomicUsize = AtomicUsize::new(usize::MAX); // what BUSY is working on: plugin index, or PLUGINS.len() = rollback
 static INSTALLED: [AtomicBool; PLUGINS.len()] = [const { AtomicBool::new(false) }; PLUGINS.len()];
+static OUTDATED: [AtomicBool; PLUGINS.len()] = [const { AtomicBool::new(false) }; PLUGINS.len()];
 fn refresh() {
     for (p, f) in PLUGINS.iter().zip(&INSTALLED) {
         f.store((p.installed)(), Relaxed);
+    }
+}
+fn refresh_outdated() {
+    for (i, outdated) in OUTDATED.iter().enumerate() {
+        outdated.store(update::component_outdated(i), Relaxed);
     }
 }
 // Initialized when the window opens. Refreshing installed state preserves the user's checkbox choices.
@@ -200,6 +206,7 @@ fn main() {
         std::process::exit(cli(&args));
     }
     refresh();
+    refresh_outdated();
     reset_selection();
     unsafe {
         let (mut token, mut input): (usize, GdiplusStartupInput) = (0, zeroed());

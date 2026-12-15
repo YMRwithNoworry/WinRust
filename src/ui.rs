@@ -175,9 +175,14 @@ pub(crate) fn chosen() -> impl Iterator<Item = usize> {
     rows().filter(|&i| SELECTED[i].load(Relaxed))
 }
 
-/// What the button would do now: (to remove, to install).
+/// What the button would do now: (to remove, to install or update).
 pub(crate) fn diff() -> (Vec<usize>, Vec<usize>) {
-    plan(&rows().collect::<Vec<_>>(), |i| INSTALLED[i].load(Relaxed), |i| SELECTED[i].load(Relaxed))
+    plan_with_updates(
+        &rows().collect::<Vec<_>>(),
+        |i| INSTALLED[i].load(Relaxed),
+        |i| OUTDATED[i].load(Relaxed),
+        |i| SELECTED[i].load(Relaxed),
+    )
 }
 
 /// The ticks as the custom page starts: what is installed, plus the recommended components on a fresh machine.
@@ -190,9 +195,13 @@ pub(crate) fn reset_selection() {
     }
 }
 
-/// What "Express" installs (the components not there yet), in install order.
+/// What "Express" installs or updates, in install order.
 fn express_adds() -> Vec<usize> {
-    rows().filter(|&i| !INSTALLED[i].load(Relaxed) && express_pick(PLUGINS[i].name, PLUGINS[i].bulk, false)).collect()
+    rows().filter(|&i| {
+        let installed = INSTALLED[i].load(Relaxed);
+        (installed && OUTDATED[i].load(Relaxed))
+            || (!installed && express_pick(PLUGINS[i].name, PLUGINS[i].bulk, false))
+    }).collect()
 }
 
 /// The running job's steps, (plugin, install?) in order: the progress page reads it.
@@ -471,10 +480,16 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 ui.text(text, [X0 + 22.0, y, X1, y + 20.0], 12.5, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             }
             let adds = express_adds();
+            let updating: Vec<usize> = adds.iter().copied().filter(|&i| INSTALLED[i].load(Relaxed)).collect();
+            let installing: Vec<usize> = adds.iter().copied().filter(|&i| !INSTALLED[i].load(Relaxed)).collect();
             let express_text = if adds.is_empty() {
-                t!("Всё рекомендуемое уже стоит: установленные компоненты обновятся из этой версии, настройки сохранятся.", "Everything recommended is already there: the installed components are updated from this version, settings are kept.", ja: "推奨コンポーネントはすべてインストール済みです。インストール済みのものをこのバージョンで更新し、設定は保持されます。", pt: "Tudo o que é recomendado já está instalado: os componentes instalados são atualizados a partir desta versão, as configurações são mantidas.", zh: "推荐的组件都已安装：将用此版本更新已安装的组件，设置会保留。").to_string()
+                t!("Рекомендуемые компоненты уже установлены и обновлены.", "Everything recommended is installed and up to date.", ja: "推奨コンポーネントはすべてインストール済みで、最新です。", pt: "Tudo o que é recomendado está instalado e atualizado.", zh: "推荐组件均已安装且为最新版本。").to_string()
+            } else if installing.is_empty() {
+                tf!("Будут обновлены: {}. Настройки сохранятся.", "Updates: {}. Settings are kept.", ja: "更新するもの: {}。設定は保持されます。", pt: "Serão atualizados: {}. As configurações serão mantidas.", zh: "将更新：{}。设置会保留。", names(&updating))
+            } else if updating.is_empty() {
+                tf!("Будут установлены: {}. Проводник и очистка Windows не затрагиваются.", "Installs: {}. Explorer and Windows clean-up are left alone.", ja: "インストールするもの: {}。エクスプローラーと Windows のクリーンアップには触れません。", pt: "Serão instalados: {}. O Explorer e a limpeza do Windows não serão afetados.", zh: "将安装：{}。不会更改资源管理器和 Windows 清理设置。", names(&installing))
             } else {
-                tf!("Установит: {}. Проводник и очистка Windows не трогаются, ничего не удаляется.", "Installs {}. Explorer and the Windows clean-up are left alone, nothing is removed.", ja: "インストールするもの: {}。エクスプローラーと Windows のクリーンアップには触れず、何も削除しません。", pt: "Instala: {}. O Explorer e a limpeza do Windows ficam como estão, nada é removido.", zh: "将安装：{}。不动资源管理器和 Windows 清理，也不会删除任何东西。", names(&adds))
+                tf!("Установятся: {}. Обновятся: {}.", "Installs: {}. Updates: {}.", ja: "インストールするもの: {}。更新するもの: {}。", pt: "Serão instalados: {}. Serão atualizados: {}.", zh: "将安装：{}。将更新：{}。", names(&installing), names(&updating))
             };
             let cards = [
                 (t!("Экспресс (рекомендуется)", "Express (recommended)", ja: "高速 (推奨)", pt: "Expressa (recomendada)", zh: "快速（推荐）"), express_text),
@@ -502,8 +517,10 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             }
             let label = if custom {
                 t!("Далее", "Next", ja: "次へ", pt: "Avançar", zh: "下一步")
-            } else if adds.is_empty() && n_inst > 0 {
+            } else if installing.is_empty() && n_inst > 0 {
                 t!("Обновить", "Update", ja: "更新", pt: "Atualizar", zh: "更新")
+            } else if !updating.is_empty() {
+                t!("Применить", "Apply", ja: "適用", pt: "Aplicar", zh: "应用")
             } else {
                 t!("Установить", "Install", ja: "インストール", pt: "Instalar", zh: "安装")
             };
@@ -538,7 +555,11 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 let status = if to_rm.contains(&i) {
                     Some((t!("Будет удалён", "Will be removed", ja: "削除されます", pt: "Será removido", zh: "将被移除"), BAD))
                 } else if to_add.contains(&i) {
-                    Some((t!("Будет установлен", "Will be installed", ja: "インストールされます", pt: "Será instalado", zh: "将被安装"), ACCENT))
+                    Some((if installed {
+                        t!("Будет обновлён", "Will be updated", ja: "更新されます", pt: "Será atualizado", zh: "将更新")
+                    } else {
+                        t!("Будет установлен", "Will be installed", ja: "インストールされます", pt: "Será instalado", zh: "将被安装")
+                    }, ACCENT))
                 } else if installed {
                     Some((if p.bulk { t!("Установлен", "Installed", ja: "インストール済み", pt: "Instalado", zh: "已安装") } else { t!("Применён", "Applied", ja: "適用済み", pt: "Aplicado", zh: "已应用") }, DIM))
                 } else {
@@ -822,28 +843,26 @@ pub(crate) unsafe fn finished(hwnd: HWND) {
     InvalidateRect(hwnd, null(), 0);
 }
 
-/// The button's job: removes what was unticked, installs what was ticked, nothing else. With no change it updates the
-/// installed components from this installer (not the extras: purge would run again). A failed step does not stop the
-/// others; the failures are listed at the end. `h` = window to repaint between steps.
+/// The button's job: removes what was unticked, installs new selections and updates stale installed components.
+/// A failed step does not stop the others; the failures are listed at the end. `h` = window to repaint between steps.
 pub(crate) fn apply(h: isize) -> Result<String, String> {
     let (rm, add) = diff();
-    let update = rm.is_empty() && add.is_empty();
-    let steps: Vec<(usize, bool)> = if update {
-        ready().filter(|&i| INSTALLED[i].load(Relaxed)).map(|i| (i, true)).collect()
-    } else {
-        // removals in reverse install order: rust-explorer before topbar, else rs-shell restarts the bar or starts an Explorer that never becomes the shell (#324)
-        rm.iter().rev().map(|&i| (i, false)).chain(add.iter().map(|&i| (i, true))).collect()
-    };
+    // Removals run in reverse install order: rust-explorer before topbar, else rs-shell can restart the bar or Explorer (#324).
+    let steps: Vec<(usize, bool)> = rm.iter().rev().map(|&i| (i, false)).chain(add.iter().map(|&i| (i, true))).collect();
+    let had_steps = !steps.is_empty();
     *STEPS.lock().unwrap() = steps.clone();
-    let (mut added, mut removed, mut failed, mut warned) = (Vec::new(), Vec::new(), Vec::new(), false);
+    let (mut added, mut updated, mut removed, mut failed, mut warned) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), false);
     for (i, install) in steps {
         JOB.store(i, Relaxed);
         unsafe { InvalidateRect(h as HWND, null(), 0) };
+        let was_installed = install && INSTALLED[i].load(Relaxed);
         let r = if install { install_plugin(i) } else { uninstall_plugin(i) };
         match r {
             Ok(_) => {
                 warned |= !WARN.lock().unwrap().is_empty(); // each step clears the list first
-                if install { added.push(PLUGINS[i].name) } else { removed.push(PLUGINS[i].name) }
+                if install && was_installed { updated.push(PLUGINS[i].name) }
+                else if install { added.push(PLUGINS[i].name) }
+                else { removed.push(PLUGINS[i].name) }
                 RESULTS.lock().unwrap().push((i, install, None));
             }
             Err(e) => {
@@ -852,11 +871,19 @@ pub(crate) fn apply(h: isize) -> Result<String, String> {
             }
         }
         refresh();
+        OUTDATED[i].store(update::component_outdated(i), Relaxed);
+    }
+    if !had_steps && PLUGINS.iter().any(|plugin| (plugin.installed)()) {
+        updater_sync();
     }
     STEPS.lock().unwrap().clear();
+    refresh_outdated();
     let mut done = vec![];
     if !added.is_empty() {
-        done.push(format!("{} {}", if update { t!("Обновлено:", "Updated:", ja: "更新:", pt: "Atualizados:", zh: "已更新：") } else { t!("Установлено:", "Installed:", ja: "インストール:", pt: "Instalados:", zh: "已安装：") }, added.join(", ")));
+        done.push(format!("{} {}", t!("Установлено:", "Installed:", ja: "インストール:", pt: "Instalados:", zh: "已安装："), added.join(", ")));
+    }
+    if !updated.is_empty() {
+        done.push(format!("{} {}", t!("Обновлено:", "Updated:", ja: "更新:", pt: "Atualizados:", zh: "已更新："), updated.join(", ")));
     }
     if !removed.is_empty() {
         done.push(format!("{} {}", t!("Удалено:", "Removed:", ja: "削除:", pt: "Removidos:", zh: "已移除："), removed.join(", ")));
@@ -864,6 +891,9 @@ pub(crate) fn apply(h: isize) -> Result<String, String> {
     let done = done.join(". ");
     if !failed.is_empty() {
         return Err(format!("{}.{}", failed.join("; "), if done.is_empty() { String::new() } else { format!(" {done}.") }));
+    }
+    if done.is_empty() {
+        return Ok(t!("Установленные компоненты уже актуальны.", "Installed components are up to date.", ja: "インストール済みコンポーネントは最新です。", pt: "Os componentes instalados estão atualizados.", zh: "已安装的组件均为最新版本。").into());
     }
     let note = if warned { t!(" Есть предупреждения (см. %ProgramData%\\plugin-launcher\\install.log).", " There are warnings (see %ProgramData%\\plugin-launcher\\install.log).", ja: " 警告があります (%ProgramData%\\plugin-launcher\\install.log を参照)。", pt: " Há avisos (veja %ProgramData%\\plugin-launcher\\install.log).", zh: " 有警告（见 %ProgramData%\\plugin-launcher\\install.log）。") } else { "" };
     Ok(format!("{done}.{note}"))
@@ -943,13 +973,26 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             repaint();
         }
         (0, ID_MAIN) => {
-            // Express: the recommended set on top of what is there, no questions (nothing is removed or replaced beyond
-            // the components' own job); with everything there already it is an update
+            // Express adds the recommended set and updates installed components whose files differ from this installer.
             for i in rows() {
                 SELECTED[i].store(express_pick(PLUGINS[i].name, PLUGINS[i].bulk, INSTALLED[i].load(Relaxed)), Relaxed);
             }
-            let h = hwnd as isize;
-            start(hwnd, STARTING, move || apply(h));
+            let (_, add) = diff();
+            if let Some(i) = add.iter().copied().find(|&i| PLUGINS[i].name == "purge") {
+                let mut text = t!("Обновление повторно применит удаление встроенных приложений. Проверьте предупреждение.", "Updating this component runs its removal pass again. Review the warning before continuing.", ja: "このコンポーネントを更新すると、組み込みアプリの削除を再実行します。警告を確認してください。", pt: "A atualização executará novamente a remoção dos apps incluídos. Leia o aviso antes de continuar.", zh: "更新此组件会再次执行内置应用移除操作。请先阅读警告。").to_string();
+                text.push_str("\n\n");
+                text.push_str(PLUGINS[i].warn.get());
+                ask(hwnd, Dialog {
+                    title: t!("Обновить компонент очистки Windows?", "Update the Windows clean-up component?", ja: "Windows クリーンアップを更新しますか?", pt: "Atualizar a limpeza do Windows?", zh: "更新 Windows 清理组件？").into(),
+                    text,
+                    ok: t!("Продолжить", "Continue", ja: "続行", pt: "Continuar", zh: "继续").into(),
+                    danger: true,
+                    act: Act::InstallAll,
+                });
+            } else {
+                let h = hwnd as isize;
+                start(hwnd, STARTING, move || apply(h));
+            }
         }
         (0, ID_TRY) => {
             // its own process: the trial outlives this window and always puts the taskbar back
@@ -993,16 +1036,24 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
         }
         (1, ID_MAIN) if diff() == (vec![], vec![]) => ask(hwnd, Dialog {
             title: t!("Обновить WinRust?", "Update WinRust?", ja: "WinRust を更新しますか?", pt: "Atualizar a WinRust?", zh: "更新 WinRust？").into(),
-            text: t!("Установленные компоненты будут переустановлены из этой версии установщика. Настройки сохранятся.", "The installed components will be reinstalled from this version of the installer. Settings are kept.", ja: "インストール済みのコンポーネントを、このバージョンのインストーラーから再インストールします。設定は保持されます。", pt: "Os componentes instalados serão reinstalados a partir desta versão do instalador. As configurações são mantidas.", zh: "已安装的组件将用此版本的安装程序重新安装。设置会被保留。").into(),
+            text: t!("Компоненты, отличающиеся от этой версии установщика, будут обновлены. Настройки сохранятся.", "Installed components that differ from this installer will be updated. Settings are kept.", ja: "このインストーラーと内容が異なるコンポーネントを更新します。設定は保持されます。", pt: "Os componentes diferentes desta versão do instalador serão atualizados. As configurações serão mantidas.", zh: "与此安装包内容不同的组件将覆盖更新。设置会保留。").into(),
             ok: t!("Обновить", "Update", ja: "更新", pt: "Atualizar", zh: "更新").into(),
             danger: false,
             act: Act::InstallAll,
         }),
         (1, ID_MAIN) => {
             let (rm, add) = diff();
+            let updating: Vec<usize> = add.iter().copied().filter(|&i| INSTALLED[i].load(Relaxed)).collect();
+            let installing: Vec<usize> = add.iter().copied().filter(|&i| !INSTALLED[i].load(Relaxed)).collect();
             let mut text = String::new();
-            if !add.is_empty() {
-                text.push_str(&tf!("Будет установлено: {}.", "To be installed: {}.", ja: "インストールされるもの: {}。", pt: "Serão instalados: {}.", zh: "将安装：{}。", names(&add)));
+            if !updating.is_empty() {
+                text.push_str(&tf!("Будет обновлено: {}.", "To be updated: {}.", ja: "更新されるもの: {}。", pt: "Serão atualizados: {}.", zh: "将更新：{}。", names(&updating)));
+            }
+            if !installing.is_empty() {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&tf!("Будет установлено: {}.", "To be installed: {}.", ja: "インストールされるもの: {}。", pt: "Serão instalados: {}.", zh: "将安装：{}。", names(&installing)));
             }
             if !rm.is_empty() {
                 if !text.is_empty() {
@@ -1018,12 +1069,15 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
                 text.push_str(t!("\n\nТочка восстановления создаётся, если включена защита системы.", "\n\nA restore point is made if System Protection is on.", ja: "\n\nシステムの保護が有効なら復元ポイントを作成します。", pt: "\n\nUm ponto de restauração é criado se a Proteção do Sistema estiver ativa.", zh: "\n\n如果已开启系统保护，安装前会创建还原点。"));
             }
             let purge = add.iter().any(|&i| PLUGINS[i].name == "purge");
+            let updating_only = !updating.is_empty() && installing.is_empty() && rm.is_empty();
             let (title, ok, danger) = if purge {
                 (t!("Удалить приложения навсегда?", "Remove apps for good?", ja: "アプリを完全に削除しますか?", pt: "Remover os apps de vez?", zh: "永久删除应用？"), t!("Удалить навсегда", "Remove for good", ja: "完全に削除", pt: "Remover de vez", zh: "永久删除"), true)
+            } else if updating_only {
+                (t!("Обновить выбранное?", "Update selected?", ja: "選択したものを更新しますか?", pt: "Atualizar os selecionados?", zh: "更新所选组件？"), t!("Обновить", "Update", ja: "更新", pt: "Atualizar", zh: "更新"), false)
             } else if add.is_empty() {
                 (t!("Удалить выбранное?", "Remove the selected?", ja: "選択したものを削除しますか?", pt: "Remover os selecionados?", zh: "移除所选项目？"), t!("Удалить", "Remove", ja: "削除", pt: "Remover", zh: "移除"), true)
             } else if rm.is_empty() {
-                (t!("Установить выбранное?", "Install the selected?", ja: "選択したものをインストールしますか?", pt: "Instalar os selecionados?", zh: "安装所选项目？"), t!("Установить", "Install", ja: "インストール", pt: "Instalar", zh: "安装"), false)
+                (t!("Установить или обновить выбранное?", "Install or update the selected?", ja: "選択したものをインストールまたは更新しますか?", pt: "Instalar ou atualizar os selecionados?", zh: "安装或更新所选组件？"), t!("Применить", "Apply", ja: "適用", pt: "Aplicar", zh: "应用"), false)
             } else {
                 (t!("Применить изменения?", "Apply the changes?", ja: "変更を適用しますか?", pt: "Aplicar as alterações?", zh: "应用更改？"), t!("Применить", "Apply", ja: "適用", pt: "Aplicar", zh: "应用"), false)
             };

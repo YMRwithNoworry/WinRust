@@ -66,7 +66,12 @@ pub(crate) fn cli(args: &[String]) -> i32 {
             let mut idx = Vec::new();
             for n in names {
                 match *n {
-                    "all" => idx.extend(ready().filter(|&i| selected_by_default(PLUGINS[i].name, false))),
+                    "all" => idx.extend((0..PLUGINS.len()).filter(|&i| {
+                        let plugin = &PLUGINS[i];
+                        plugin.actions.is_some()
+                            && ((plugin.bulk && selected_by_default(plugin.name, false))
+                                || ((plugin.installed)() && update::component_outdated(i)))
+                    })),
                     n => match find(n) {
                         Some(i) => idx.push(i),
                         None => return { say(&tf!("неизвестный плагин: {n}", "unknown plugin: {n}", ja: "不明なプラグイン: {n}", pt: "plugin desconhecido: {n}", zh: "未知插件：{n}")); 2 },
@@ -84,7 +89,7 @@ pub(crate) fn cli(args: &[String]) -> i32 {
             // one that fails or is already there does not stop the rest
             let mut failed = false;
             for i in idx {
-                if (PLUGINS[i].installed)() {
+                if (PLUGINS[i].installed)() && !update::component_outdated(i) {
                     say(&tf!("{} уже установлен", "{} is already installed", ja: "{} はインストール済みです", pt: "{} já está instalado", zh: "{} 已经安装", PLUGINS[i].name));
                     continue;
                 }
@@ -95,6 +100,9 @@ pub(crate) fn cli(args: &[String]) -> i32 {
                         say(&tf!("ошибка: {0}: {1}", "error: {0}: {1}", ja: "エラー: {0}: {1}", pt: "erro: {0}: {1}", zh: "错误：{0}：{1}", PLUGINS[i].name, e));
                     }
                 }
+            }
+            if PLUGINS.iter().any(|plugin| (plugin.installed)()) {
+                updater_sync();
             }
             return if failed { 1 } else { 0 };
         }

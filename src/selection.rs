@@ -20,6 +20,18 @@ pub(crate) fn plan(rows: &[usize], installed: impl Fn(usize) -> bool, wanted: im
     (remove, install)
 }
 
+/// Like plan, but selected installed components with mismatched files are installed again.
+pub(crate) fn plan_with_updates(
+    rows: &[usize],
+    installed: impl Fn(usize) -> bool,
+    outdated: impl Fn(usize) -> bool,
+    wanted: impl Fn(usize) -> bool,
+) -> (Vec<usize>, Vec<usize>) {
+    let (remove, _) = plan(rows, &installed, &wanted);
+    let install = rows.iter().copied().filter(|&i| wanted(i) && (!installed(i) || outdated(i))).collect();
+    (remove, install)
+}
+
 /// A switch that drags another along: rust-explorer needs topbar (on pulls topbar on, topbar off pulls rust-explorer off).
 pub(crate) fn linked(name: &str, on: bool) -> Option<(&'static str, bool)> {
     match (name, on) {

@@ -42,6 +42,65 @@ fn targets(name: &str) -> Vec<PathBuf> {
     }
 }
 
+/// Files written by each installer component, paired with the files carried by this installer.
+fn component_files(name: &str) -> Vec<(&'static str, PathBuf)> {
+    match name {
+        "rust-search" => vec![
+            ("rs.exe", prog_dir().join("rs.exe")),
+            ("rs-launcher.exe", prog_dir().join("rs-launcher.exe")),
+        ],
+        "rtaskmgr-win32" => vec![
+            ("Task manager.exe", tm_dir().join("rtaskmgr-win32.exe")),
+            ("rs-du.exe", tm_dir().join("rs-du.exe")),
+            ("debloat.exe", tm_dir().join("debloat.exe")),
+        ],
+        "topbar" => vec![
+            ("topbar.exe", bar_dir().join("topbar.exe")),
+            ("reshell.exe", bar_dir().join("reshell.exe")),
+            ("rs-du.exe", tm_dir().join("rs-du.exe")),
+        ],
+        "rust-explorer" => vec![
+            ("rust-explorer.exe", rx_dir().join("rust-explorer.exe")),
+            ("rs-shell.exe", rx_dir().join("rs-shell.exe")),
+        ],
+        "wiztree" => vec![("wiztree.exe", wz_dir().join("wiztree.exe"))],
+        "photoview" => vec![("photoview.exe", pv_dir().join("photoview.exe"))],
+        "rust-settings" => vec![("rust-settings.exe", st_dir().join("rust-settings.exe"))],
+        "rust-explorer-app" => vec![("rust-explorer.exe", files_dir().join(FILES_EXE))],
+        "debloat" => vec![("debloat.exe", db_dir().join("debloat.exe"))],
+        "purge" => vec![("purge.exe", pu_dir().join("purge.exe"))],
+        _ => vec![],
+    }
+}
+
+/// An installed component is stale when any file written by its installer differs from this installer's payload.
+pub(crate) fn component_outdated(i: usize) -> bool {
+    let plugin = &PLUGINS[i];
+    if !(plugin.installed)() {
+        return false;
+    }
+
+    let files = component_files(plugin.name);
+    if files.is_empty() {
+        return false;
+    }
+
+    let disk = disk_payload();
+    files.into_iter().any(|(name, target)| {
+        let Some((_, embedded)) = PAYLOAD.iter().find(|(payload, _)| *payload == name) else {
+            return true;
+        };
+        let expected = match disk.as_ref().map(|dir| dir.join(name)).filter(|path| path.is_file()) {
+            Some(path) => match fs::read(path) {
+                Ok(bytes) => bytes,
+                Err(_) => return true,
+            },
+            None => embedded.to_vec(),
+        };
+        fs::read(target).map_or(true, |installed| sha256_hex(&installed) != sha256_hex(&expected))
+    })
+}
+
 /// curl.exe ships with Windows 10 1803+ and Windows 11 (schannel TLS, the system's certificates).
 /// shortcut: no proxy from the user's settings (the task runs as SYSTEM); switch to WinHTTP if someone needs one.
 fn fetch(url: &str, dst: &Path) -> Result<(), String> {
