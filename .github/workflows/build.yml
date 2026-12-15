@@ -4,13 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 # Serialize main pushes and retain queued runs to avoid release version conflicts.
 concurrency:
-  group: ${{ github.event_name == 'push' && 'winrust-main-release' || github.run_id }}
+  group: ${{ github.event_name == 'pull_request' && github.run_id || 'winrust-main-release' }}
   queue: max
 
 jobs:
@@ -26,7 +27,7 @@ jobs:
             plugins/rust-search
 
       - name: Select next release version
-        if: github.event_name == 'push'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         id: release-version
         shell: pwsh
         env:
@@ -56,7 +57,7 @@ jobs:
           Write-Host "Next release version: $nextVersion"
 
       - name: Set package version
-        if: github.event_name == 'push'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ steps.release-version.outputs.version }}
@@ -81,13 +82,13 @@ jobs:
         run: cargo test
         working-directory: plugins/rust-search
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: WinRust-${{ steps.release-version.outputs.version }}
           path: target/release/plugin-launcher.exe
 
       - name: Publish GitHub Release
-        if: github.event_name == 'push'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
