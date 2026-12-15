@@ -59,7 +59,7 @@ use windows_sys::Win32::{
     System::{
         LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW},
         Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
-        SystemInformation::{GetLocalTime, GetTickCount64},
+        SystemInformation::{GetLocalTime, GetSystemDirectoryW, GetTickCount64},
         Threading::{OpenProcess, QueryFullProcessImageNameW, TerminateProcess},
     },
     UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
@@ -2872,7 +2872,7 @@ unsafe fn view_sig() -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     BTNS.with_borrow(|b| b.iter().for_each(|b| (b.pin, b.icon as usize, &b.title, b.wins.iter().map(|&w| (w as usize, IsIconic(w))).collect::<Vec<_>>()).hash(&mut h)));
-    (uncombine(), GetForegroundWindow() as usize, BAT.get(), VOL.get(), WIFI.get(), INET.get(), EXPLORER_UP.load(Relaxed), clock_texts(), lang_name()).hash(&mut h);
+    (uncombine(), GetForegroundWindow() as usize, BAT.get(), VOL.get(), WIFI.get(), INET.get(), EXPLORER_UP.load(Relaxed), clock_texts(), lang_name(), lang_icon() as usize).hash(&mut h);
     TAPPS.with_borrow(|t| t.iter().for_each(|x| (x.hwnd as usize, x.uid, x.icon as usize, x.hidden, &x.tip).hash(&mut h)));
     h.finish()
 }
@@ -2976,8 +2976,14 @@ unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     if tg > 0.01 || pg > 0.0 {
         fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
     }
-    SelectObject(dc, f_glyph);
-    text(dc, "\u{E775}", cell(l.sys.0, sc(SYS_LANG_ICON)), pal().text, DT_CENTER);
+    let current_layout_icon = lang_icon();
+    if current_layout_icon.is_null() {
+        SelectObject(dc, f_glyph);
+        text(dc, "\u{E775}", cell(l.sys.0, sc(SYS_LANG_ICON)), pal().text, DT_CENTER);
+    } else {
+        let size = icon_sc(16);
+        DrawIconEx(dc, cx - size / 2, l.sys.0 + (sc(SYS_LANG_ICON) - size) / 2, current_layout_icon, size, size, 0, null_mut(), DI_NORMAL);
+    }
     SelectObject(dc, f_small);
     text(dc, &lang_name(), cell(l.sys.0 + sc(SYS_LANG_ICON), sc(SYS_LANG - SYS_LANG_ICON)), pal().text, DT_CENTER);
     let y0 = l.sys.0 + sc(SYS_LANG);
@@ -3227,8 +3233,14 @@ unsafe fn paint(hwnd: HWND) {
         fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
     }
     let x = tb.left + sc(SYS_LANG);
-    SelectObject(dc, f_glyph);
-    text(dc, "\u{E775}", RECT { left: tb.left, top, right: tb.left + sc(SYS_LANG_ICON), bottom: bot }, pal().text, DT_CENTER);
+    let current_layout_icon = lang_icon();
+    if current_layout_icon.is_null() {
+        SelectObject(dc, f_glyph);
+        text(dc, "\u{E775}", RECT { left: tb.left, top, right: tb.left + sc(SYS_LANG_ICON), bottom: bot }, pal().text, DT_CENTER);
+    } else {
+        let size = icon_sc(16);
+        DrawIconEx(dc, tb.left + (sc(SYS_LANG_ICON) - size) / 2, mid - size / 2, current_layout_icon, size, size, 0, null_mut(), DI_NORMAL);
+    }
     SelectObject(dc, f_small);
     text(dc, &lang_name(), RECT { left: tb.left + sc(SYS_LANG_ICON), top, right: tb.right - sc(SYS_LANG_ICON), bottom: bot }, pal().text, DT_CENTER);
     net_icon(dc, x + sc(SYS_WIFI) / 2, mid, icon_sc(17), f_glyph);

@@ -122,6 +122,117 @@ fn ime_name(k: HKL) -> Option<String> {
     }
 }
 
+fn guid_key(guid: &windows::core::GUID) -> String {
+    let d = guid.data4;
+    format!(
+        "{{{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}",
+        guid.data1, guid.data2, guid.data3, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]
+    )
+}
+
+/// The registered resource for the active Text Services Framework input method.
+unsafe fn registered_profile_icon(hkl: HKL) -> Option<(String, i32)> {
+    use windows::Win32::UI::TextServices::{
+        CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr,
+        TF_INPUTPROCESSORPROFILE, TF_PROFILETYPE_INPUTPROCESSOR,
+    };
+
+    let profiles: ITfInputProcessorProfileMgr =
+        CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER).ok()?;
+    let mut profile = TF_INPUTPROCESSORPROFILE::default();
+    profiles.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut profile).ok()?;
+    if profile.dwProfileType != TF_PROFILETYPE_INPUTPROCESSOR
+        || profile.langid != (hkl as usize as u32 & 0xffff) as u16
+    {
+        return None;
+    }
+
+    let clsid = guid_key(&profile.clsid);
+    let profile_id = guid_key(&profile.guidProfile);
+    let language = format!("0x{:08X}", profile.langid);
+    for root in [
+        "HKLM\\SOFTWARE\\Microsoft\\CTF\\TIP",
+        "HKCU\\Software\\Microsoft\\CTF\\TIP",
+    ] {
+        let key = format!("{root}\\{clsid}\\LanguageProfile\\{language}\\{profile_id}");
+        if let Some(file) = winrust_common::reg::get_text(&key, "IconFile").filter(|s| !s.is_empty()) {
+            let index = winrust_common::reg::get_dword(&key, "IconIndex").unwrap_or(0) as i32;
+            return Some((file.trim_matches('"').to_string(), index));
+        }
+    }
+    None
+}
+
+unsafe fn extract_input_icon(file: &str, index: i32) -> HICON {
+    let mut large = null_mut();
+    let mut small = null_mut();
+    if ExtractIconExW(wide(file).as_ptr(), index, &mut large, &mut small, 1) == 0 {
+        return null_mut();
+    }
+    if !large.is_null() {
+        if !small.is_null() {
+            DestroyIcon(small);
+        }
+        large
+    } else {
+        small
+    }
+}
+
+/// Windows has no per-layout icon for a plain keyboard layout, so use its built-in keyboard symbol.
+unsafe fn windows_keyboard_icon() -> HICON {
+    let mut directory = [0u16; 260];
+    let length = GetSystemDirectoryW(directory.as_mut_ptr(), directory.len() as u32) as usize;
+    if length == 0 || length >= directory.len() {
+        return null_mut();
+    }
+    let mut file = String::from_utf16_lossy(&directory[..length]);
+    file.push_str("\\input.dll");
+    extract_input_icon(&file, 1)
+}
+
+struct InputIconCache {
+    checked_at: u64,
+    source: Option<(String, i32)>,
+    icon: HICON,
+}
+
+thread_local! {
+    static INPUT_ICON: RefCell<InputIconCache> = const {
+        RefCell::new(InputIconCache { checked_at: 0, source: None, icon: null_mut() })
+    };
+}
+
+unsafe fn input_icon(hkl: HKL) -> HICON {
+    INPUT_ICON.with_borrow_mut(|cache| {
+        let now = GetTickCount64();
+        if now.wrapping_sub(cache.checked_at) < 250 && !cache.icon.is_null() {
+            return cache.icon;
+        }
+
+        let source = registered_profile_icon(hkl);
+        if source != cache.source || cache.icon.is_null() {
+            let icon = source
+                .as_ref()
+                .map(|(file, index)| extract_input_icon(file, *index))
+                .filter(|icon| !icon.is_null())
+                .unwrap_or_else(|| windows_keyboard_icon());
+            if !cache.icon.is_null() {
+                DestroyIcon(cache.icon);
+            }
+            cache.source = source;
+            cache.icon = icon;
+        }
+        cache.checked_at = now;
+        cache.icon
+    })
+}
+
+/// The taskbar icon follows the input method used by the foreground application's thread.
+pub(crate) unsafe fn lang_icon() -> HICON {
+    let tid = GetWindowThreadProcessId(app_window(), null_mut());
+    input_icon(GetKeyboardLayout(tid))
+}
 /// Keyboard layout name and its short tag ("ROP", "ITA", …).
 pub(crate) unsafe fn layout_names(k: HKL) -> (String, String) {
     let bits = k as usize as u32;
