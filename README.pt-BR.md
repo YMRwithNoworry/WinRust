@@ -7,9 +7,9 @@
 [English](README.md) | [Русский](README.ru.md) | [日本語](README.ja.md) | Português (Brasil) | [简体中文](README.zh.md)
 
 <p align="center">
-  <a href="https://github.com/Lemxy/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/Lemxy/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
-  <a href="https://github.com/Lemxy/WinRust/releases"><img src="https://img.shields.io/github/downloads/Lemxy/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
-  <a href="https://github.com/Lemxy/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Lemxy/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
+  <a href="https://github.com/YMRwithNoworry/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/Lemxy/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
+  <a href="https://github.com/YMRwithNoworry/WinRust/releases"><img src="https://img.shields.io/github/downloads/Lemxy/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
+  <a href="https://github.com/YMRwithNoworry/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Lemxy/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
   <a href="https://discord.gg/5H4r7kBsxP"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 <p align="center">
@@ -17,11 +17,11 @@
   <img src="https://img.shields.io/badge/made%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/no-.NET%20%C2%B7%20Electron-6E5494?style=flat-square" alt="No .NET, no Electron">
   <img src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-555?style=flat-square" alt="License">
-  <a href="https://github.com/Lemxy/WinRust/stargazers"><img src="https://img.shields.io/github/stars/Lemxy/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
+  <a href="https://github.com/YMRwithNoworry/WinRust/stargazers"><img src="https://img.shields.io/github/stars/Lemxy/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Lemxy/WinRust/releases/latest"><b>⬇ Baixar WinRust.exe</b></a> ·
+  <a href="https://github.com/YMRwithNoworry/WinRust/releases/latest"><b>⬇ Baixar WinRust.exe</b></a> ·
   <a href="#instalação">Instalação</a> ·
   <a href="#o-que-é-instalado">O que vem dentro</a> ·
   <a href="#comunidade">Comunidade</a> ·
@@ -33,11 +33,11 @@
 > [!WARNING]
 > **Leia isto primeiro.** O WinRust desativa a Pesquisa do Windows, oculta a barra de tarefas e pode desativar o Explorer como shell. O exe não tem assinatura de código, então o SmartScreen vai avisar. Um ponto de restauração é criado antes da instalação, mas teste primeiro em uma máquina reserva ou em uma VM.
 >
-> **Baixe somente pelo [GitHub Releases](https://github.com/Lemxy/WinRust/releases).** O WinRust não tem site: `winrust.com` não é nosso.
+> **Baixe somente pelo [GitHub Releases](https://github.com/YMRwithNoworry/WinRust/releases).** O WinRust não tem site: `winrust.com` não é nosso.
 
 ## Instalação
 
-1. Baixe o `WinRust.exe` da [última versão](https://github.com/Lemxy/WinRust/releases/latest) (Windows 10/11, x64).
+1. Baixe o `WinRust.exe` da [última versão](https://github.com/YMRwithNoworry/WinRust/releases/latest) (Windows 10/11, x64).
 2. Execute-o como administrador.
 3. Marque os componentes que quiser e clique no botão de instalar. Em uma instalação nova, o `rust-explorer` vem desmarcado. Marque-o para substituir o shell Explorer do Windows (ou use a engrenagem na linha da topbar: o interruptor **Shell: rust-explorer**). Eles são instalados na ordem certa; um que falhe ou seja ignorado não impede os outros, e a janela lista o que deu errado.
 
@@ -47,7 +47,7 @@ A Pesquisa do Windows é opcional: em um Windows enxugado (por exemplo, uma imag
 
 Se o UAC pedir a senha de **outro administrador**, as configurações por usuário (itens de inicialização, tarefas agendadas, perfil do PowerShell, permissões de pesquisa) ainda vão para o usuário que está conectado, não para o administrador que você digitou. Se o instalador não conseguir identificar quem é, ele para antes de alterar qualquer coisa.
 
-**Atualizações automáticas:** após a primeira instalação, uma tarefa agendada `WinRust-update` (executa como SYSTEM, sem pedido do UAC) verifica a última versão na inicialização e uma vez por dia. Ela baixa o novo `WinRust.exe` (e qualquer programa que a versão traga separado) e confere cada arquivo com um manifesto assinado com a chave do projeto (uma versão adulterada ou sem assinatura é recusada); depois o novo `WinRust.exe` substitui os programas instalados que diferem dos que ele traz embutidos. Só arquivos que já estão instalados são substituídos. Um programa em execução passa para a nova versão na próxima vez que iniciar (logon ou reinicialização). Log: `%ProgramData%\plugin-launcher\install.log` (linhas `autoupdate:`). Para desativar, desative a tarefa `WinRust-update` no Agendador de Tarefas; **Remover tudo** a exclui.
+**Atualizações automáticas:** após a instalação, a tarefa WinRust-update verifica os GitHub Releases deste fork na inicialização e uma vez por dia. Ela baixa o novo WinRust.exe por HTTPS e confere o SHA-256 de cada arquivo com o manifest.txt. Os releases não precisam de uma chave de assinatura separada. A confiança depende das permissões de publicação no GitHub e do HTTPS. Só programas já instalados são substituídos, e os que estiverem em execução passam para a nova versão na próxima inicialização. Log: %ProgramData%\plugin-launcher\install.log, linhas que começam com autoupdate:. Para desativar, desative a tarefa WinRust-update no Agendador de Tarefas. Remover o WinRust também exclui essa tarefa.
 
 **Atualização manual:** baixe o novo `WinRust.exe` na página de versões, execute-o como administrador e selecione os componentes que quer atualizar ou instalar. Um `rust-explorer` existente continua selecionado por padrão nas atualizações. Suas configurações e os valores originais do Windows salvos permanecem.
 
@@ -219,5 +219,5 @@ Licenciado sob [MIT](LICENSE-MIT) ou [Apache-2.0](LICENSE-APACHE), à sua escolh
 
 <p align="center">
   <img src="assets/logo.svg" alt="" width="42"><br>
-  <sub>Feito com Rust · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/Lemxy/WinRust/issues/new">Reportar um bug</a> · Deixe uma estrela se o WinRust te ajudou</sub>
+  <sub>Feito com Rust · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/YMRwithNoworry/WinRust/issues/new">Reportar um bug</a> · Deixe uma estrela se o WinRust te ajudou</sub>
 </p>

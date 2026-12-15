@@ -1,5 +1,5 @@
 //! "Checked by a moderator": `mods/verified.txt` lists the SHA-256 of every reviewed mod file, `mods/verified.sig` is the
-//! owner's ed25519 signature of its exact bytes (scripts\sign-mods.ps1, the same key as the update manifests; the first
+//! owner's ed25519 signature of its exact bytes (scripts\sign-mods.ps1, the moderator key; the first
 //! line keeps the two kinds of file apart). Only the public key is built in, so nobody else can mark a mod as checked.
 //!
 //!   winrust-mods 1

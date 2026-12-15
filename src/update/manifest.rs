@@ -1,11 +1,9 @@
-//! The signed update manifest. A release carries `manifest.txt` and `manifest.sig` (hex ed25519 signature of the exact bytes
-//! of manifest.txt, made with the owner's private key by `winrust-sign`). The installer holds only the public key, so a
-//! swapped release asset fails the signature and nothing is installed. Also a test target (no crate:: imports here).
+//! Release manifests list the SHA-256 hashes of the published executables. The manifest and files come from the same
+//! GitHub release over HTTPS. Also a test target (no crate:: imports here).
 //!
 //!   winrust-manifest 1
 //!   version v0.5.4
 //!   <sha256 hex> <file name>      one line per released exe
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 pub(crate) struct Manifest {
@@ -33,12 +31,8 @@ pub(crate) fn sha256_hex(data: &[u8]) -> String {
     hex(&Sha256::digest(data))
 }
 
-/// Signature first, then the contents: nothing from an unsigned file is looked at.
-pub(crate) fn verify(text: &[u8], sig_hex: &str, key_hex: &str) -> Result<Manifest, String> {
-    let key: [u8; 32] = unhex(key_hex.trim()).and_then(|k| k.try_into().ok()).ok_or("bad public key")?;
-    let key = VerifyingKey::from_bytes(&key).map_err(|_| "bad public key")?;
-    let sig: [u8; 64] = unhex(sig_hex.trim()).and_then(|s| s.try_into().ok()).ok_or("bad signature format")?;
-    key.verify(text, &Signature::from_bytes(&sig)).map_err(|_| "signature does not match: the release was not signed by the owner")?;
+/// Reads an unsigned release manifest. Every downloaded executable is checked against its listed SHA-256.
+pub(crate) fn parse_unsigned(text: &[u8]) -> Result<Manifest, String> {
     parse(std::str::from_utf8(text).map_err(|_| "manifest is not UTF-8")?)
 }
 
@@ -67,21 +61,14 @@ fn parse(text: &str) -> Result<Manifest, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::{Signer, SigningKey};
-
-    fn signed(text: &str) -> (Vec<u8>, String, String) {
-        let k = SigningKey::from_bytes(&[7; 32]);
-        (text.as_bytes().to_vec(), hex(&k.sign(text.as_bytes()).to_bytes()), hex(k.verifying_key().as_bytes()))
-    }
 
     const GOOD: &str = "winrust-manifest 1\nversion v0.5.4\n\
         e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 topbar.exe\n\
         e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 Task manager.exe\n";
 
     #[test]
-    fn signed_manifest_is_read() {
-        let (t, s, k) = signed(GOOD);
-        let m = verify(&t, &s, &k).unwrap();
+    fn unsigned_manifest_is_read() {
+        let m = parse_unsigned(GOOD.as_bytes()).unwrap();
         assert_eq!(m.version, "v0.5.4");
         assert_eq!(m.files.len(), 2);
         assert_eq!(m.files[1].1, "Task manager.exe");
@@ -89,20 +76,16 @@ mod tests {
     }
 
     #[test]
-    fn changed_byte_or_other_key_is_refused() {
-        let (mut t, s, k) = signed(GOOD);
-        t[30] ^= 1;
-        assert!(verify(&t, &s, &k).is_err());
-        let (t, s, _) = signed(GOOD);
-        let other = hex(SigningKey::from_bytes(&[8; 32]).verifying_key().as_bytes());
-        assert!(verify(&t, &s, &other).is_err());
+    fn malformed_manifest_is_refused() {
+        assert!(parse_unsigned(b"not a manifest").is_err());
+        assert!(parse_unsigned(&[0xff]).is_err());
     }
 
     #[test]
-    fn unsafe_names_are_refused_even_when_signed() {
+    fn unsafe_names_are_refused() {
         for bad in [r"..\x.exe", "a/b.exe", "evil.dll", r"C:\x.exe"] {
-            let (t, s, k) = signed(&format!("winrust-manifest 1\nversion v1\n{} {bad}\n", "0".repeat(64)));
-            assert!(verify(&t, &s, &k).is_err(), "{bad}");
+            let text = format!("winrust-manifest 1\nversion v1\n{} {bad}\n", "0".repeat(64));
+            assert!(parse_unsigned(text.as_bytes()).is_err(), "{bad}");
         }
     }
 

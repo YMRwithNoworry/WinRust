@@ -1,5 +1,5 @@
 # Moderator: marks store mods as checked after review. Usage: scripts\sign-mods.ps1 <file.txt|file.rhai>...
-# Writes the file's SHA-256 into mods\verified.txt and signs that list (mods\verified.sig) with the owner's key
+# Writes the file's SHA-256 into mods\verified.txt and signs that list (mods\verified.sig) with the moderator key
 # (%USERPROFILE%\.winrust\update-signing.key, tools/winrust-sign). WinRust shows "Checked by a moderator" only for a mod
 # whose downloaded bytes match the signed hash. A file changed later loses the mark until it is checked and signed again.
 param([Parameter(Mandatory)][string[]]$Files)

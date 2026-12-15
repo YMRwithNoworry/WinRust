@@ -7,9 +7,9 @@
 [English](README.md) | [Русский](README.ru.md) | 日本語 | [Português (Brasil)](README.pt-BR.md) | [简体中文](README.zh.md)
 
 <p align="center">
-  <a href="https://github.com/Lemxy/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/Lemxy/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
-  <a href="https://github.com/Lemxy/WinRust/releases"><img src="https://img.shields.io/github/downloads/Lemxy/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
-  <a href="https://github.com/Lemxy/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Lemxy/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
+  <a href="https://github.com/YMRwithNoworry/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/Lemxy/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
+  <a href="https://github.com/YMRwithNoworry/WinRust/releases"><img src="https://img.shields.io/github/downloads/Lemxy/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
+  <a href="https://github.com/YMRwithNoworry/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Lemxy/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
   <a href="https://discord.gg/5H4r7kBsxP"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 <p align="center">
@@ -17,11 +17,11 @@
   <img src="https://img.shields.io/badge/made%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/no-.NET%20%C2%B7%20Electron-6E5494?style=flat-square" alt="No .NET, no Electron">
   <img src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-555?style=flat-square" alt="License">
-  <a href="https://github.com/Lemxy/WinRust/stargazers"><img src="https://img.shields.io/github/stars/Lemxy/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
+  <a href="https://github.com/YMRwithNoworry/WinRust/stargazers"><img src="https://img.shields.io/github/stars/Lemxy/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Lemxy/WinRust/releases/latest"><b>⬇ WinRust.exe をダウンロード</b></a> ·
+  <a href="https://github.com/YMRwithNoworry/WinRust/releases/latest"><b>⬇ WinRust.exe をダウンロード</b></a> ·
   <a href="#インストール">インストール</a> ·
   <a href="#インストールされるもの">内容</a> ·
   <a href="#コミュニティ">コミュニティ</a> ·
@@ -33,11 +33,11 @@
 > [!WARNING]
 > **最初にお読みください。** WinRust は Windows 検索を無効にし、タスクバーを隠し、シェルとしてのエクスプローラーを無効にすることもできます。exe にはコード署名がないため、SmartScreen が警告を表示します。インストール前に復元ポイントが作成されますが、まず予備のマシンか VM で試してください。
 >
-> **ダウンロードは [GitHub Releases](https://github.com/Lemxy/WinRust/releases) からのみ。** WinRust に公式サイトはありません。`winrust.com` は当プロジェクトとは無関係です。
+> **ダウンロードは [GitHub Releases](https://github.com/YMRwithNoworry/WinRust/releases) からのみ。** WinRust に公式サイトはありません。`winrust.com` は当プロジェクトとは無関係です。
 
 ## インストール
 
-1. [最新リリース](https://github.com/Lemxy/WinRust/releases/latest)から `WinRust.exe` をダウンロードします (Windows 10/11、x64)。
+1. [最新リリース](https://github.com/YMRwithNoworry/WinRust/releases/latest)から `WinRust.exe` をダウンロードします (Windows 10/11、x64)。
 2. 管理者として実行します。
 3. 必要なコンポーネントにチェックを入れ、インストール ボタンを押します。新規インストールでは `rust-explorer` のチェックは外れています。チェックすると Windows のエクスプローラー シェルを置き換えます (または topbar の行にある歯車の **Shell: rust-explorer** スイッチを使います)。正しい順序でインストールされ、失敗またはスキップされたものがあっても他は止まらず、ウィンドウに問題点が一覧表示されます。
 
@@ -47,7 +47,7 @@ Windows 検索は任意です。Windows 検索サービスのない軽量化さ�
 
 UAC が**別の管理者**のパスワードを求めた場合でも、ユーザーごとの設定 (スタートアップ項目、スケジュールされたタスク、PowerShell プロファイル、検索の権限) は、入力した管理者ではなく、サインイン中のユーザーに適用されます。インストーラーがそれを特定できない場合は、何も変更せずに停止します。
 
-**自動更新:** 初回インストール後、`WinRust-update` というスケジュールされたタスク (SYSTEM で実行、UAC の確認なし) が、起動時と 1 日 1 回、最新リリースを確認します。新しい `WinRust.exe` (リリースが個別に添付するプログラムがあればそれも) をダウンロードし、各ファイルをプロジェクトの鍵で署名されたマニフェストと照合します (改ざんされた、または署名のないリリースは拒否)。その後、新しい `WinRust.exe` が、内蔵しているものと異なるインストール済みプログラムを置き換えます。置き換えるのはすでにインストールされているファイルだけです。実行中のプログラムは、次回の起動時 (サインインまたは再起動) に新しいバージョンに切り替わります。ログ: `%ProgramData%\plugin-launcher\install.log` (`autoupdate:` の行)。無効にするには、タスク スケジューラで `WinRust-update` タスクを無効にします。**すべて削除**でもこのタスクは削除されます。
+**自動更新:** インストール後、WinRust-update タスクがこのforkのGitHub Releasesを起動時と毎日確認します。新しいWinRust.exeをHTTPSでダウンロードし、manifest.txtのSHA-256と各ファイルを照合します。リリースに個別の署名鍵は不要です。更新の信頼性はGitHubの公開権限とHTTPSに基づきます。置き換えるのはインストール済みのプログラムだけです。実行中のプログラムは次回起動時に新しいバージョンに切り替わります。ログは%ProgramData%\plugin-launcher\install.logのautoupdate:行です。無効にするにはタスク スケジューラでWinRust-updateを無効にします。WinRustを削除するとこのタスクも削除されます。
 
 **手動更新:** リリース ページから新しい `WinRust.exe` をダウンロードし、管理者として実行して、更新またはインストールするコンポーネントを選びます。既存の `rust-explorer` は、更新時には既定で選択されたままになります。設定と、保存された Windows の元の値は保持されます。
 
@@ -219,5 +219,5 @@ plugin-launcher autoupdate               (今すぐ 1 回の更新確認: WinRus
 
 <p align="center">
   <img src="assets/logo.svg" alt="" width="42"><br>
-  <sub>Rust 製 · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/Lemxy/WinRust/issues/new">バグを報告</a> · WinRust が役に立ったらスターをお願いします</sub>
+  <sub>Rust 製 · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/YMRwithNoworry/WinRust/issues/new">バグを報告</a> · WinRust が役に立ったらスターをお願いします</sub>
 </p>

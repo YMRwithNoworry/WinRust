@@ -5,9 +5,9 @@
 <p align="center"><b>Windows без лишнего.</b><br>Панель задач, Проводник, поиск файлов и диспетчер задач, переписанные на Rust: нативно, компактно и быстро.</p>
 
 <p align="center">
-  <a href="https://github.com/Lemxy/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/Lemxy/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
-  <a href="https://github.com/Lemxy/WinRust/releases"><img src="https://img.shields.io/github/downloads/Lemxy/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
-  <a href="https://github.com/Lemxy/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Lemxy/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
+  <a href="https://github.com/YMRwithNoworry/WinRust/releases/latest"><img src="https://img.shields.io/github/v/release/Lemxy/WinRust?style=for-the-badge&logo=github&label=release&color=B7410E" alt="Latest release"></a>
+  <a href="https://github.com/YMRwithNoworry/WinRust/releases"><img src="https://img.shields.io/github/downloads/Lemxy/WinRust/total?style=for-the-badge&label=downloads&color=0078D4" alt="Downloads"></a>
+  <a href="https://github.com/YMRwithNoworry/WinRust/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Lemxy/WinRust/build.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="Build"></a>
   <a href="https://discord.gg/5H4r7kBsxP"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 <p align="center">
@@ -15,11 +15,11 @@
   <img src="https://img.shields.io/badge/made%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/no-.NET%20%C2%B7%20Electron-6E5494?style=flat-square" alt="No .NET, no Electron">
   <img src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-555?style=flat-square" alt="License">
-  <a href="https://github.com/Lemxy/WinRust/stargazers"><img src="https://img.shields.io/github/stars/Lemxy/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
+  <a href="https://github.com/YMRwithNoworry/WinRust/stargazers"><img src="https://img.shields.io/github/stars/Lemxy/WinRust?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Lemxy/WinRust/releases/latest"><b>⬇ Скачать WinRust.exe</b></a> ·
+  <a href="https://github.com/YMRwithNoworry/WinRust/releases/latest"><b>⬇ Скачать WinRust.exe</b></a> ·
   <a href="#установка">Установка</a> ·
   <a href="#что-ставится">Что внутри</a> ·
   <a href="#сообщество">Сообщество</a> ·
@@ -33,7 +33,7 @@
 > [!WARNING]
 > **Сначала прочитайте.** WinRust отключает поиск Windows, прячет панель задач и может отключить Проводник как оболочку. Exe не подписан, поэтому SmartScreen покажет предупреждение. Перед установкой создаётся точка восстановления, но сначала попробуйте на запасной машине или в виртуалке.
 >
-> **Скачивайте только из [GitHub Releases](https://github.com/Lemxy/WinRust/releases).** Сайта у WinRust нет: `winrust.com` не наш.
+> **Скачивайте только из [GitHub Releases](https://github.com/YMRwithNoworry/WinRust/releases).** Сайта у WinRust нет: `winrust.com` не наш.
 
 ## Почему WinRust
 
@@ -62,7 +62,7 @@
 
 ## Установка
 
-1. Скачайте `WinRust.exe` из [последнего релиза](https://github.com/Lemxy/WinRust/releases/latest) (Windows 10/11, x64).
+1. Скачайте `WinRust.exe` из [последнего релиза](https://github.com/YMRwithNoworry/WinRust/releases/latest) (Windows 10/11, x64).
 2. Запустите от имени администратора.
 3. Выберите **Экспресс (рекомендуется)** и нажмите **Установить**: поиск, диспетчер задач, панель, параметры, анализ диска и просмотр фото, ничего не удаляется, Проводник остаётся. Или **Выборочная установка (для опытных)**, чтобы отметить компоненты самому, в том числе `rust-explorer` (заменяет оболочку Проводника Windows; ещё переключатель **Заменить Проводник** в шестерёнке строки topbar) и дополнительные. Они ставятся в правильном порядке; упавший или пропущенный компонент не останавливает остальные, а последняя страница показывает результат по каждому.
 
@@ -72,7 +72,7 @@
 
 Если UAC просит пароль **другого администратора**, пользовательские настройки (автозапуск, задачи планировщика, профиль PowerShell, права поиска) всё равно записываются тому, кто вошёл в систему, а не введённому администратору. Если установщик не может определить этого пользователя, он останавливается, ничего не изменив.
 
-**Автообновление:** после первой установки задача планировщика `WinRust-update` (от имени SYSTEM, без окна UAC) проверяет последний релиз при загрузке и раз в день. Она скачивает новый `WinRust.exe` (и программы, если релиз прикладывает их отдельно) и сверяет каждый файл с манифестом, подписанным ключом проекта (подменённый или неподписанный релиз отклоняется); затем новый `WinRust.exe` заменяет установленные программы, которые отличаются от вшитых в него. Заменяются только уже установленные файлы. Запущенная программа переходит на новую версию при следующем запуске (вход или перезагрузка). Журнал: `%ProgramData%\plugin-launcher\install.log` (строки `autoupdate:`). Чтобы выключить, отключите задачу `WinRust-update` в Планировщике заданий; «Удалить WinRust» её удаляет.
+**Автообновление:** после установки задача WinRust-update проверяет GitHub Releases этого форка при запуске и раз в день. Она загружает новый WinRust.exe по HTTPS и сверяет SHA-256 каждого файла с manifest.txt. Для публикации релизов отдельный ключ подписи не нужен. Доверие к обновлению основано на правах публикации в GitHub и HTTPS. Заменяются только уже установленные программы. Запущенные программы переключаются на новую версию при следующем запуске. Журнал: %ProgramData%\plugin-launcher\install.log, строки autoupdate:. Чтобы отключить обновления, выключите задачу WinRust-update в Планировщике заданий. Удаление WinRust удаляет эту задачу.
 
 **Ручное обновление:** скачайте новый `WinRust.exe` со страницы релизов, запустите от имени администратора и нажмите **Обновить** на карточке «Экспресс» (переустановит установленное и добавит недостающее) или используйте выборочную установку. Если `rust-explorer` уже установлен, он остаётся отмеченным. Ваши настройки и сохранённые исходные значения Windows остаются.
 
@@ -163,7 +163,7 @@
 </p>
 <p align="center">Вопросы, помощь, идеи и ваши сетапы: общайтесь с другими пользователями и разработчиком на русском и английском.</p>
 
-- **Нашли баг или хотите фичу?** [Откройте issue](https://github.com/Lemxy/WinRust/issues/new). Укажите версию Windows и какие плагины стоят; если дело в установщике, приложите конец `%ProgramData%\plugin-launcher\install.log`. Писать можно по-русски.
+- **Нашли баг или хотите фичу?** [Откройте issue](https://github.com/YMRwithNoworry/WinRust/issues/new). Укажите версию Windows и какие плагины стоят; если дело в установщике, приложите конец `%ProgramData%\plugin-launcher\install.log`. Писать можно по-русски.
 - **Pull request'ы приветствуются.** Один PR: одно исправление или одна фича, собранные и проверенные (`cargo test --workspace`). Большие PR, где смешано много всего, сложно проверить, их закрывают.
 - **Переводы** живут в коде: макросы `t!` / `tf!` в `common/`. Новый язык добавляется туда и в каждый текст.
 
@@ -234,5 +234,5 @@ plugin-launcher autoupdate               (проверить обновлени�
 
 <p align="center">
   <img src="assets/logo.svg" alt="" width="42"><br>
-  <sub>Сделано на Rust · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/Lemxy/WinRust/issues/new">Сообщить о баге</a> · Поставьте звезду, если WinRust пригодился</sub>
+  <sub>Сделано на Rust · <a href="https://discord.gg/5H4r7kBsxP">Discord</a> · <a href="https://github.com/YMRwithNoworry/WinRust/issues/new">Сообщить о баге</a> · Поставьте звезду, если WinRust пригодился</sub>
 </p>

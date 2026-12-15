@@ -1,5 +1,5 @@
 //! Automatic updates without a UAC prompt: a scheduled task runs `WinRust.exe autoupdate` as SYSTEM at boot and once a day.
-//! It reads the latest release's signed manifest (manifest.rs), downloads only the exes whose hash differs from the
+//! It reads the latest manifest from GitHub over HTTPS (manifest.rs), downloads only the exes whose hash differs from the
 //! installed copy, checks each against the manifest and swaps it in. Nothing new is installed and no setting is changed:
 //! only files that are already in Program Files get replaced.
 //!
@@ -8,11 +8,9 @@
 use crate::*;
 mod manifest;
 mod swap;
-use manifest::{sha256_hex, verify, ver};
+use manifest::{parse_unsigned, sha256_hex, ver};
 use swap::swap_all;
 
-/// The owner's ed25519 public key (`winrust-sign keygen`). The private half never enters the repository.
-const KEY: &str = include_str!("../../update-key.pub");
 pub(crate) const BASE: &str = "https://github.com/YMRwithNoworry/WinRust/releases";
 const TASK: &str = "WinRust-update";
 /// The "Installed apps" entry: WinRust can be removed from Windows Settings even when the downloaded exe is gone (#178).
@@ -125,7 +123,7 @@ fn from_self(work: &Path) -> Result<String, String> {
     } else { Err(format!("{msg}; {}", errs.join("; "))) }
 }
 
-/// A newer signed release than this one, found by the installer window (None until found, or when up to date).
+/// A newer release than this one, found by the installer window (None until found, or when up to date).
 pub(crate) static NEWER: Mutex<Option<String>> = Mutex::new(None);
 
 /// This build's version. Not the installed one: an old WinRust.exe then called itself new and hid the update (#311).
@@ -133,15 +131,14 @@ pub(crate) fn current() -> &'static str {
     concat!("v", env!("CARGO_PKG_VERSION"))
 }
 
-/// Asks GitHub for the latest signed manifest (only to compare versions, nothing is installed); remembers a newer one in `NEWER`.
+/// Asks GitHub for the latest manifest (only to compare versions, nothing is installed); remembers a newer one in `NEWER`.
 pub(crate) fn look_for_update() -> Option<String> {
     let work = env::temp_dir().join(format!("winrust-vercheck-{}", std::process::id()));
     fs::create_dir_all(&work).ok()?;
     let r = (|| {
-        let (mt, ms) = (work.join("manifest.txt"), work.join("manifest.sig"));
+        let mt = work.join("manifest.txt");
         fetch(&format!("{BASE}/latest/download/manifest.txt"), &mt).ok()?;
-        fetch(&format!("{BASE}/latest/download/manifest.sig"), &ms).ok()?;
-        let m = verify(&fs::read(&mt).ok()?, &fs::read_to_string(&ms).ok()?, KEY).ok()?;
+        let m = parse_unsigned(&fs::read(&mt).ok()?).ok()?;
         (ver(&m.version)? > ver(current())?).then_some(m.version)
     })();
     let _ = fs::remove_dir_all(&work);
@@ -150,13 +147,11 @@ pub(crate) fn look_for_update() -> Option<String> {
 }
 
 fn check(work: &Path) -> Result<String, String> {
-    let (mt, ms) = (work.join("manifest.txt"), work.join("manifest.sig"));
+    let mt = work.join("manifest.txt");
     fetch(&format!("{BASE}/latest/download/manifest.txt"), &mt)?;
-    fetch(&format!("{BASE}/latest/download/manifest.sig"), &ms)?;
     let text = fs::read(&mt).map_err(|e| e.to_string())?;
-    let sig = fs::read_to_string(&ms).map_err(|e| e.to_string())?;
-    let m = verify(&text, &sig, KEY)?;
-    // Only a newer release replaces anything: an older signed manifest is a rollback attack, an equal one would
+    let m = parse_unsigned(&text)?;
+    // Only a newer release replaces anything: an older manifest is a rollback attack, an equal one would
     // overwrite a local build of the same version.
     let new_v = ver(&m.version).ok_or("manifest version is not like v1.2.3")?;
     let vfile = home().join("version.txt");
