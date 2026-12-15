@@ -1,29 +1,97 @@
-# Builds and tests pushes to main and pull requests. Only pushes to main retain the installer artifact.
-name: build
+# Builds and tests changes, then publishes a release for every push to main.
+name: build-and-release
 on:
   push:
     branches: [main]
   pull_request:
+
+permissions:
+  contents: write
+
+# Serialize main pushes and retain queued runs to avoid release version conflicts.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'winrust-main-release' || github.run_id }}
+  queue: max
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             .
             plugins/rust-search
+
+      - name: Select next release version
+        if: github.event_name == 'push'
+        id: release-version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $toml = Get-Content Cargo.toml -Raw
+          if ($toml -notmatch '(?m)^version = "(\d+)\.(\d+)\.(\d+)"') {
+            throw 'Could not read the package version from Cargo.toml.'
+          }
+
+          $versions = [System.Collections.Generic.List[version]]::new()
+          $versions.Add([version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3]))
+
+          $releaseTags = gh api --paginate repos/YMRwithNoworry/WinRust/releases --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name'
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not read published releases from GitHub.'
+          }
+          foreach ($tag in $releaseTags) {
+            if ($tag -match '^v(\d+)\.(\d+)\.(\d+)$') {
+              $versions.Add([version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3]))
+            }
+          }
+
+          $baseVersion = $versions | Sort-Object | Select-Object -Last 1
+          $nextVersion = 'v{0}.{1}.{2}' -f $baseVersion.Major, $baseVersion.Minor, ($baseVersion.Build + 1)
+          "version=$nextVersion" >> $env:GITHUB_OUTPUT
+          Write-Host "Next release version: $nextVersion"
+
+      - name: Set package version
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.release-version.outputs.version }}
+        run: |
+          $packageVersion = ($env:RELEASE_VERSION).TrimStart('v')
+          $path = Join-Path $PWD 'Cargo.toml'
+          $toml = Get-Content $path -Raw
+          $updated = [regex]::Replace($toml, '(?m)^version = "[^"]*"', ('version = "{0}"' -f $packageVersion), 1)
+          if ($updated -eq $toml) {
+            throw 'Could not update the package version in Cargo.toml.'
+          }
+          [IO.File]::WriteAllText($path, $updated, [Text.UTF8Encoding]::new($false))
+
       - name: Build all (plugins, payload, installer)
-        run: powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
+        shell: pwsh
+        run: ./scripts/build-all.ps1
       - name: Test workspace
+        shell: pwsh
         run: cargo test --workspace
       - name: Test rust-search
+        shell: pwsh
         run: cargo test
         working-directory: plugins/rust-search
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
         with:
-          name: WinRust
+          name: WinRust-${{ steps.release-version.outputs.version }}
           path: target/release/plugin-launcher.exe
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          ./scripts/release.ps1 '${{ steps.release-version.outputs.version }}' -SkipBuild -LocalOnly
