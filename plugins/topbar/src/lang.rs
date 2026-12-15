@@ -108,6 +108,20 @@ fn lang_short_of(lang: u32) -> String {
     if s == "ENU" { "ENG".into() } else { s }
 }
 
+/// Returns the installed IME's own display name when the active layout is an IME.
+fn ime_name(k: HKL) -> Option<String> {
+    unsafe {
+        if windows_sys::Win32::UI::Input::Ime::ImmIsIME(k) == 0 {
+            return None;
+        }
+        let mut buf = [0u16; 256];
+        let n = windows_sys::Win32::UI::Input::Ime::ImmGetDescriptionW(k, buf.as_mut_ptr(), buf.len() as u32) as usize;
+        let n = n.min(buf.len());
+        let n = buf[..n].iter().position(|&c| c == 0).unwrap_or(n);
+        (n > 0).then(|| String::from_utf16_lossy(&buf[..n]))
+    }
+}
+
 /// Keyboard layout name and its short tag ("ROP", "ITA", …).
 pub(crate) unsafe fn layout_names(k: HKL) -> (String, String) {
     let bits = k as usize as u32;
@@ -120,11 +134,11 @@ pub(crate) unsafe fn layout_names(k: HKL) -> (String, String) {
     };
     match klid_of(bits) {
         Some(id) => {
-            let name = layout_label(&id).unwrap_or_else(get_lang_name);
+            let name = ime_name(k).or_else(|| layout_label(&id)).unwrap_or_else(get_lang_name);
             let short = layout_short(&id, &lang_short);
             (name, short)
         }
-        None => (get_lang_name(), lang_short),
+        None => (ime_name(k).unwrap_or_else(get_lang_name), lang_short),
     }
 }
 
