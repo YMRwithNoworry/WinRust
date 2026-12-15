@@ -6,6 +6,10 @@ static WIN_DOWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(
 pub(crate) static MOD_DOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0); // Win, Shift, Ctrl and Alt from hook events
 pub(crate) static WIN_TASK_SWITCHING: AtomicBool = AtomicBool::new(false); // Win+Tab owns the switcher until Win is released
 
+fn native_input_picker_handles_win_space(system_switcher: bool, own_foreground: bool) -> bool {
+    system_switcher && !own_foreground
+}
+
 const MOD_LWIN: u32 = 1;
 const MOD_RWIN: u32 = 2;
 const MOD_LSHIFT: u32 = 4;
@@ -165,12 +169,14 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 }
                 return 1;
             }
-            // Win+Space / Win+Shift+Space: handle it in the bar so the switch works with or without Explorer. The hook's own
-            // modifier state is used because GetAsyncKeyState can still report the old Win state during this callback.
-            if k.vkCode == VK_SPACE as u32 && held(VK_LWIN) && !held(VK_CONTROL) && !held(VK_MENU) {
+            // Keep Windows' picker for app windows; switch directly when Explorer cannot handle it or the bar itself
+            // has focus, so Windows applies the change to the app behind the bar.
+            if !native_input_picker_handles_win_space(system_switcher(), own_foreground()) && k.vkCode == VK_SPACE as u32
+                && (held(VK_LWIN) || held(VK_RWIN)) && !held(VK_CONTROL) && !held(VK_MENU)
+            {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
-                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
+                    keybd_event(0xE8, 0, 0, 0);
                     keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
                     PostMessageW(BAR.load(Relaxed) as HWND, NEXT_LANG, held(VK_SHIFT) as usize, 0);
                 }
@@ -362,7 +368,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
 
 #[cfg(test)]
 mod tests {
-    use super::{modifier_bits, stuck_win, MOD_LSHIFT, MOD_LWIN, MOD_RALT, MOD_RCTRL, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU};
+    use super::{modifier_bits, native_input_picker_handles_win_space, stuck_win, MOD_LSHIFT, MOD_LWIN, MOD_RALT, MOD_RCTRL, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU};
 
     #[test]
     fn hook_modifier_bits_cover_each_side() {
@@ -370,6 +376,13 @@ mod tests {
         assert_eq!(modifier_bits(VK_LSHIFT as u32), MOD_LSHIFT);
         assert_eq!(modifier_bits(VK_RCONTROL as u32), MOD_RCTRL);
         assert_eq!(modifier_bits(VK_RMENU as u32), MOD_RALT);
+    }
+
+    #[test]
+    fn native_input_picker_keeps_win_space_for_app_windows() {
+        assert!(native_input_picker_handles_win_space(true, false));
+        assert!(!native_input_picker_handles_win_space(true, true));
+        assert!(!native_input_picker_handles_win_space(false, false));
     }
 
     #[test]
