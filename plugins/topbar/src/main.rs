@@ -147,10 +147,8 @@ const GEAR_X: (i32, i32) = (6, 36); // its left edge and width, before scaling (
 const POW_R: i32 = -15; // Restart button next to the clock (#173)
 const POW_S: i32 = -16; // Shut down button
 const KEYB: i32 = -17; // touch keyboard button, in the same pill (#195)
-// The right group: the language label, then one pill with the wifi, the volume and (on a laptop) the battery with its
-// percentage. layout() adds these up and paint() draws them at the same offsets, so the group is as wide as it draws.
-const SYS_LANG: i32 = 52; // the input-language icon and label's slot
-const SYS_LANG_ICON: i32 = 18; // the language glyph at the left of the current layout tag
+// The right group: the input-language icon, then one pill with wifi, volume and (on a laptop) battery percentage.
+// layout() adds these up and paint() draws them at the same offsets, so the group is as wide as it draws.
 const SYS_WIFI: i32 = 32; // the wifi icon's slot
 const SYS_GAP: i32 = 6; // air between the network, volume and battery slots
 const SYS_VOL: i32 = 22; // the volume glyph
@@ -376,16 +374,19 @@ fn sc(v: i32) -> i32 {
 fn icon_sc(v: i32) -> i32 {
     sc((v as f32 * i18n::style::icon_size() as f32 / 100.0).round() as i32).max(1)
 }
+fn sys_lang_w() -> i32 {
+    icon_sc(16)
+}
 fn bar_h() -> i32 {
     let d = [-6, 0, 8][i18n::style::bar_size() as usize % 3]; // small / normal / large
     if vert() { sc(60 + d) } else { sc(BAR_H + d) }
 }
 /// The width of the right group: exactly what paint() draws at those offsets, including the air between icons.
 fn sys_w() -> i32 {
-    sc(SYS_LANG) + sc(SYS_WIFI) + sc(SYS_GAP) + sc(SYS_VOL) + sc(SYS_END) + if BAT.get().0 >= 0 { sc(SYS_GAP) + sc(SYS_BAT) } else { 0 }
+    sys_lang_w() + sc(SYS_WIFI) + sc(SYS_GAP) + sc(SYS_VOL) + sc(SYS_END) + if BAT.get().0 >= 0 { sc(SYS_GAP) + sc(SYS_BAT) } else { 0 }
 }
 fn sys_hit(d: i32, has_battery: bool) -> i32 {
-    let lang_end = sc(SYS_LANG);
+    let lang_end = sys_lang_w();
     let wifi_end = lang_end + sc(SYS_WIFI);
     let vol_start = wifi_end + sc(SYS_GAP);
     let vol_end = vol_start + sc(SYS_VOL);
@@ -2969,8 +2970,8 @@ unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     });
 
     paint_power(dc, &l, hot, f_glyph, cell);
-    glow(dc, LANG, hot == LANG, cell(l.sys.0, sc(SYS_LANG)), pal().bg, pal().hover, sc(8));
-    let grp = cell(l.sys.0 + sc(SYS_LANG + 2), l.sys.1 - l.sys.0 - sc(SYS_LANG + 2));
+    glow(dc, LANG, hot == LANG, cell(l.sys.0, sys_lang_w()), pal().bg, pal().hover, sc(8));
+    let grp = cell(l.sys.0 + sys_lang_w() + sc(2), l.sys.1 - l.sys.0 - sys_lang_w() - sc(2));
     let (tg, pg) = (hv(SYS_GRP, matches!(hot, WIFI_I | VOL_I | BAT_I) || fly::is_open(fly::Kind::Quick)), press_t(WIFI_I).max(press_t(VOL_I)).max(press_t(BAT_I)));
     if tg > 0.01 || pg > 0.0 {
         fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
@@ -2978,14 +2979,12 @@ unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     let current_layout_icon = lang_icon();
     if current_layout_icon.is_null() {
         SelectObject(dc, f_glyph);
-        text(dc, "\u{E775}", cell(l.sys.0, sc(SYS_LANG_ICON)), pal().text, DT_CENTER);
+        text(dc, "\u{E775}", cell(l.sys.0, sys_lang_w()), pal().text, DT_CENTER);
     } else {
-        draw_input_icon_centered(dc, current_layout_icon, cell(l.sys.0, sc(SYS_LANG_ICON)));
+        draw_input_icon_centered(dc, current_layout_icon, cell(l.sys.0, sys_lang_w()));
     }
-    SelectObject(dc, f_small);
-    text(dc, &lang_name(), cell(l.sys.0 + sc(SYS_LANG_ICON), sc(SYS_LANG - SYS_LANG_ICON)), pal().text, DT_CENTER);
-    let y0 = l.sys.0 + sc(SYS_LANG);
-    net_icon(dc, cx, y0 + sc(SYS_WIFI) / 2, icon_sc(17), f_glyph);
+    let y0 = l.sys.0 + sys_lang_w();
+    net_icon(dc, cx, y0 + sc(SYS_WIFI) / 2, icon_sc(15), f_glyph);
     SelectObject(dc, f_glyph);
     let (vol, muted) = VOL.get();
     let vg = if muted || vol == 0 { "\u{E74F}" } else if vol < 34 { "\u{E993}" } else if vol < 67 { "\u{E994}" } else { "\u{E995}" };
@@ -3224,27 +3223,21 @@ unsafe fn paint(hwnd: HWND) {
     // system group: language on its own, then one pill for wifi + volume + battery (like Windows 11: they open one panel)
     paint_power(dc, &l, hot, f_glyph, |s, len| RECT { left: s, top, right: s + len, bottom: bot });
     let tb = RECT { left: l.sys.0, top, right: l.sys.1, bottom: bot };
-    glow(dc, LANG, hot == LANG, cell(tb.left, sc(SYS_LANG)), pal().bg, pal().hover, sc(8));
-    let grp = RECT { left: tb.left + sc(SYS_LANG + 2), top, right: tb.right, bottom: bot };
+    glow(dc, LANG, hot == LANG, cell(tb.left, sys_lang_w()), pal().bg, pal().hover, sc(8));
+    let grp = RECT { left: tb.left + sys_lang_w() + sc(2), top, right: tb.right, bottom: bot };
     let (tg, pg) = (hv(SYS_GRP, matches!(hot, WIFI_I | VOL_I | BAT_I) || fly::is_open(fly::Kind::Quick)), press_t(WIFI_I).max(press_t(VOL_I)).max(press_t(BAT_I)));
     if tg > 0.01 || pg > 0.0 {
         fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
     }
-    let x = tb.left + sc(SYS_LANG);
+    let x = tb.left + sys_lang_w();
     let current_layout_icon = lang_icon();
     if current_layout_icon.is_null() {
         SelectObject(dc, f_glyph);
-        text(dc, "\u{E775}", RECT { left: tb.left, top, right: tb.left + sc(SYS_LANG_ICON), bottom: bot }, pal().text, DT_CENTER);
+        text(dc, "\u{E775}", RECT { left: tb.left, top, right: tb.right, bottom: bot }, pal().text, DT_CENTER);
     } else {
-        draw_input_icon_centered(
-            dc,
-            current_layout_icon,
-            RECT { left: tb.left, top, right: tb.left + sc(SYS_LANG_ICON), bottom: bot },
-        );
+        draw_input_icon_centered(dc, current_layout_icon, RECT { left: tb.left, top, right: tb.right, bottom: bot });
     }
-    SelectObject(dc, f_small);
-    text(dc, &lang_name(), RECT { left: tb.left + sc(SYS_LANG_ICON), top, right: tb.right - sc(SYS_LANG_ICON), bottom: bot }, pal().text, DT_CENTER);
-    net_icon(dc, x + sc(SYS_WIFI) / 2, mid, icon_sc(17), f_glyph);
+    net_icon(dc, x + sc(SYS_WIFI) / 2, mid, icon_sc(15), f_glyph);
     SelectObject(dc, f_glyph);
     let (vol, muted) = VOL.get();
     let vg = if muted || vol == 0 { "\u{E74F}" } else if vol < 34 { "\u{E993}" } else if vol < 67 { "\u{E994}" } else { "\u{E995}" };
@@ -4250,10 +4243,10 @@ unsafe fn tip_cx(l: &Layout, h: i32) -> i32 {
         CLOCK => (l.clock.0 + l.clock.1) / 2,
         SHOWDESK => l.clock.1 + sc(3),
         POW_R | POW_S | KEYB => l.power.0 + power_keys().iter().position(|&k| k == h).unwrap_or(0) as i32 * sc(32) + sc(16),
-        LANG => l.sys.0 + sc(SYS_LANG / 2),
-        WIFI_I => l.sys.0 + sc(SYS_LANG) + sc(SYS_WIFI / 2),
-        VOL_I => l.sys.0 + sc(SYS_LANG) + sc(SYS_WIFI) + sc(SYS_GAP) + sc(SYS_VOL / 2),
-        BAT_I => l.sys.0 + sc(SYS_LANG) + sc(SYS_WIFI) + sc(SYS_GAP) + sc(SYS_VOL) + sc(SYS_GAP) + sc(SYS_BAT) / 2,
+        LANG => l.sys.0 + sys_lang_w() / 2,
+        WIFI_I => l.sys.0 + sys_lang_w() + sc(SYS_WIFI / 2),
+        VOL_I => l.sys.0 + sys_lang_w() + sc(SYS_WIFI) + sc(SYS_GAP) + sc(SYS_VOL / 2),
+        BAT_I => l.sys.0 + sys_lang_w() + sc(SYS_WIFI) + sc(SYS_GAP) + sc(SYS_VOL) + sc(SYS_GAP) + sc(SYS_BAT) / 2,
         t if (TAPP..TAPP + 100).contains(&t) => l.apps.0 + (t - TAPP) * sc(24) + sc(12),
         i => l.btn_pos(i) + l.btn_width(i) / 2,
     }
@@ -4827,9 +4820,10 @@ mod tests {
         use super::*;
         SCALE.set(1.0);
         BAT.set((-1, false)); // a desktop: no battery in the group
-        assert_eq!(sys_w(), SYS_LANG + SYS_WIFI + SYS_GAP + SYS_VOL + SYS_END);
+        let lang_w = sys_lang_w();
+        assert_eq!(sys_w(), lang_w + SYS_WIFI + SYS_GAP + SYS_VOL + SYS_END);
         BAT.set((80, false));
-        assert_eq!(sys_w(), SYS_LANG + SYS_WIFI + SYS_GAP + SYS_VOL + SYS_GAP + SYS_BAT + SYS_END);
+        assert_eq!(sys_w(), lang_w + SYS_WIFI + SYS_GAP + SYS_VOL + SYS_GAP + SYS_BAT + SYS_END);
         BAT.set((-1, false));
     }
 
@@ -4837,10 +4831,11 @@ mod tests {
     fn system_group_keeps_gaps_outside_click_targets() {
         use super::*;
         SCALE.set(1.0);
-        let wifi_end = SYS_LANG + SYS_WIFI;
+        let lang_w = sys_lang_w();
+        let wifi_end = lang_w + SYS_WIFI;
         let vol_start = wifi_end + SYS_GAP;
         let vol_end = vol_start + SYS_VOL;
-        assert_eq!(sys_hit(SYS_LANG, false), WIFI_I);
+        assert_eq!(sys_hit(lang_w, false), WIFI_I);
         assert_eq!(sys_hit(wifi_end, false), NONE);
         assert_eq!(sys_hit(vol_start, false), VOL_I);
         assert_eq!(sys_hit(vol_end, true), NONE);
