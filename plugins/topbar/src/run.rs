@@ -55,6 +55,10 @@ fn held_modifier(vk: u16) -> bool {
     }
 }
 
+fn win_pressed_alone(modifiers: u32) -> bool {
+    modifiers & (MOD_LSHIFT | MOD_RSHIFT | MOD_LCTRL | MOD_RCTRL | MOD_LALT | MOD_RALT) == 0
+}
+
 /// The Win keys Windows still holds down although their release already went by.
 fn stuck_win(seen: u8, system: u8) -> u8 {
     system & !seen
@@ -339,7 +343,8 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             }
             if k.vkCode == VK_LWIN as u32 || k.vkCode == VK_RWIN as u32 {
                 if down {
-                    WIN_ALONE.store(true, Relaxed);
+                    // Ctrl+Win, Alt+Win, and Shift+Win must not open our Start page when Win is released.
+                    WIN_ALONE.store(win_pressed_alone(MOD_DOWN.load(Relaxed)), Relaxed);
                 } else if WIN_ALONE.swap(false, Relaxed) {
                     // A lone Win *release* is what opens Windows' own Start. An E8 sent from here used to be queued behind
                     // the release already being dispatched, so the shell sometimes saw no other key in time and opened its
@@ -366,7 +371,10 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
 
 #[cfg(test)]
 mod tests {
-    use super::{modifier_bits, stuck_win, MOD_LSHIFT, MOD_LWIN, MOD_RALT, MOD_RCTRL, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU};
+    use super::{
+        modifier_bits, stuck_win, win_pressed_alone, MOD_LCTRL, MOD_LSHIFT, MOD_LWIN, MOD_RALT,
+        MOD_RCTRL, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
+    };
 
     #[test]
     fn hook_modifier_bits_cover_each_side() {
@@ -382,6 +390,15 @@ mod tests {
         assert_eq!(stuck_win(1, 1), 0); // really held
         assert_eq!(stuck_win(2, 3), 1);
         assert_eq!(stuck_win(1, 0), 0); // Windows cannot say (an elevated app in front)
+    }
+
+    #[test]
+    fn win_with_an_existing_modifier_does_not_open_start() {
+        assert!(win_pressed_alone(MOD_LWIN));
+        assert!(!win_pressed_alone(MOD_LWIN | MOD_LCTRL));
+        assert!(!win_pressed_alone(MOD_LWIN | MOD_RCTRL));
+        assert!(!win_pressed_alone(MOD_LWIN | MOD_LSHIFT));
+        assert!(!win_pressed_alone(MOD_LWIN | MOD_RALT));
     }
 }
 
