@@ -144,6 +144,7 @@ thread_local! {
     static SCROLL: Cell<usize> = const { Cell::new(0) };
     static SELALL: Cell<bool> = const { Cell::new(false) }; // Ctrl+A in the search: the next key replaces the query
     static ICONS: RefCell<HashMap<Vec<u16>, HICON>> = RefCell::new(HashMap::new()); // by path: the app list is reloaded and reordered
+    static FOLDER_ICONS: RefCell<Option<FolderIcons>> = const { RefCell::new(None) };
     static SEL: Cell<usize> = const { Cell::new(0) }; // Start: the row Enter opens (arrow keys move it)
     static OVER: Cell<Option<Act>> = const { Cell::new(None) };
     static DRAG: Cell<u8> = const { Cell::new(0) }; // 0 none, 1 volume slider, 2 brightness slider
@@ -153,6 +154,46 @@ thread_local! {
     static T0: Cell<u64> = const { Cell::new(0) }; // when it started opening
     static JUST: RefCell<(String, u64)> = const { RefCell::new((String::new(), 0)) }; // the app pinned last and when: its row pulses
     static GHOST: Cell<(HWND, u64, (i32, i32))> = const { Cell::new((null_mut(), 0, (0, 0))) }; // the closing flyout: window, start, position
+}
+
+struct FolderIcons {
+    closed: HICON,
+    open: HICON,
+}
+
+impl Drop for FolderIcons {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.closed.is_null() {
+                DestroyIcon(self.closed);
+            }
+            if !self.open.is_null() {
+                DestroyIcon(self.open);
+            }
+        }
+    }
+}
+
+unsafe fn stock_folder_icon(id: SHSTOCKICONID) -> HICON {
+    let mut info: SHSTOCKICONINFO = zeroed();
+    info.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
+    if SHGetStockIconInfo(id, SHGSI_ICON, &mut info) >= 0 {
+        info.hIcon
+    } else {
+        null_mut()
+    }
+}
+
+unsafe fn folder_icon(open: bool) -> HICON {
+    FOLDER_ICONS.with_borrow_mut(|cache| {
+        if cache.is_none() {
+            *cache = Some(FolderIcons {
+                closed: stock_folder_icon(SIID_FOLDER),
+                open: stock_folder_icon(SIID_FOLDEROPEN),
+            });
+        }
+        cache.as_ref().map_or(null_mut(), |icons| if open { icons.open } else { icons.closed })
+    })
 }
 
 /// January..December in the UI language; Japanese and Chinese name the month by its number (see `month_title`).
@@ -2144,20 +2185,29 @@ unsafe fn paint(hw: HWND, k: Kind) {
                         if sel {
                             fill(dc, RECT { left: rc.left, top: rc.top + sc(10), right: rc.left + sc(3), bottom: rc.bottom - sc(10) }, pal().accent, sc(3));
                         }
-                        let ic = ICONS.with_borrow_mut(|m| {
-                            *m.entry(app.1.clone()).or_insert_with(|| {
-                                let t = lnk_target(&app.1);
-                                lnk_icon(&app.1, &t)
-                            })
-                        });
                         let id = wstr(&app.1);
                         let folder = id.strip_prefix(GROUP);
-                        if folder.is_some() {
-                            SelectObject(dc, f_glyph);
-                            text(dc, if folder == Some(OPEN_GROUP.lock().unwrap().as_str()) { "\u{E70D}" } else { "\u{E8B7}" }, RECT { left: rc.left + sc(8), right: rc.left + sc(44), ..*rc }, pal().accent, DT_CENTER);
-                            SelectObject(dc, f_txt);
-                        } else if !ic.is_null() {
-                            DrawIconEx(dc, rc.left + sc(13), (rc.top + rc.bottom - icon_px()) / 2, ic, icon_px(), icon_px(), 0, null_mut(), DI_NORMAL); // at its loaded size: no stretching
+                        if let Some(folder) = folder {
+                            let open = folder == OPEN_GROUP.lock().unwrap().as_str();
+                            let icon = folder_icon(open);
+                            if icon.is_null() {
+                                SelectObject(dc, f_glyph);
+                                text(dc, if open { "\u{E70D}" } else { "\u{E8B7}" }, RECT { left: rc.left + sc(8), right: rc.left + sc(44), ..*rc }, pal().accent, DT_CENTER);
+                                SelectObject(dc, f_txt);
+                            } else {
+                                let size = icon_px();
+                                DrawIconEx(dc, rc.left + sc(13), (rc.top + rc.bottom - size) / 2, icon, size, size, 0, null_mut(), DI_NORMAL);
+                            }
+                        } else {
+                            let ic = ICONS.with_borrow_mut(|m| {
+                                *m.entry(app.1.clone()).or_insert_with(|| {
+                                    let t = lnk_target(&app.1);
+                                    lnk_icon(&app.1, &t)
+                                })
+                            });
+                            if !ic.is_null() {
+                                DrawIconEx(dc, rc.left + sc(13), (rc.top + rc.bottom - icon_px()) / 2, ic, icon_px(), icon_px(), 0, null_mut(), DI_NORMAL); // at its loaded size: no stretching
+                            }
                         }
                         let store = wstr(&app.1).starts_with("shell:");
                         text(dc, &app.0, RECT { left: rc.left + sc(52), top: rc.top, right: rc.right - sc(110), bottom: rc.bottom }, pal().text, DT_LEFT);
