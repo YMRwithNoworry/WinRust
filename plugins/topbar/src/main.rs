@@ -3223,7 +3223,8 @@ unsafe fn paint(hwnd: HWND) {
     // system group: language on its own, then one pill for wifi + volume + battery (like Windows 11: they open one panel)
     paint_power(dc, &l, hot, f_glyph, |s, len| RECT { left: s, top, right: s + len, bottom: bot });
     let tb = RECT { left: l.sys.0, top, right: l.sys.1, bottom: bot };
-    glow(dc, LANG, hot == LANG, cell(tb.left, sys_lang_w()), pal().bg, pal().hover, sc(8));
+    let lang_slot = RECT { left: tb.left, top, right: tb.left + sys_lang_w(), bottom: bot };
+    glow(dc, LANG, hot == LANG, lang_slot, pal().bg, pal().hover, sc(8));
     let grp = RECT { left: tb.left + sys_lang_w() + sc(2), top, right: tb.right, bottom: bot };
     let (tg, pg) = (hv(SYS_GRP, matches!(hot, WIFI_I | VOL_I | BAT_I) || fly::is_open(fly::Kind::Quick)), press_t(WIFI_I).max(press_t(VOL_I)).max(press_t(BAT_I)));
     if tg > 0.01 || pg > 0.0 {
@@ -3233,9 +3234,9 @@ unsafe fn paint(hwnd: HWND) {
     let current_layout_icon = lang_icon();
     if current_layout_icon.is_null() {
         SelectObject(dc, f_glyph);
-        text(dc, "\u{E775}", RECT { left: tb.left, top, right: tb.right, bottom: bot }, pal().text, DT_CENTER);
+        text(dc, "\u{E775}", lang_slot, pal().text, DT_CENTER);
     } else {
-        draw_input_icon_centered(dc, current_layout_icon, RECT { left: tb.left, top, right: tb.right, bottom: bot });
+        draw_input_icon_centered(dc, current_layout_icon, lang_slot);
     }
     net_icon(dc, x + sc(SYS_WIFI) / 2, mid, icon_sc(15), f_glyph);
     SelectObject(dc, f_glyph);

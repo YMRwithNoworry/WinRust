@@ -1,5 +1,6 @@
 //! topbar: lang (split out of main.rs; shares its items through `super::*`).
 use super::*;
+use std::collections::HashSet;
 
 type TfInputProfile = windows::Win32::UI::TextServices::TF_INPUTPROCESSORPROFILE;
 
@@ -9,7 +10,11 @@ type TfInputProfile = windows::Win32::UI::TextServices::TF_INPUTPROCESSORPROFILE
 pub(crate) unsafe fn layouts() -> (Vec<HKL>, HKL) {
     let mut l: [HKL; 32] = [null_mut(); 32];
     let n = GetKeyboardLayoutList(32, l.as_mut_ptr()).clamp(0, 32) as usize;
-    (l[..n].to_vec(), GetKeyboardLayout(GetWindowThreadProcessId(app_window(), null_mut())))
+    let mut layouts = l[..n].to_vec();
+    if let Some(methods) = user_input_methods() {
+        layouts.retain(|&hkl| user_has_layout(&methods, hkl));
+    }
+    (layouts, GetKeyboardLayout(GetWindowThreadProcessId(app_window(), null_mut())))
 }
 
 /// How an HKL points at a KLID: a direct 16-bit id (`%08X`), or a `Layout Id` to look up under Keyboard Layouts.
@@ -69,6 +74,71 @@ fn klid_of(hkl: u32) -> Option<String> {
         KlidHint::Direct(id) => Some(format!("{id:08X}")),
         KlidHint::LayoutId(id) => klid_by_layout_id(id),
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum UserInputMethod {
+    Layout { langid: u16, klid: u32 },
+    Profile { langid: u16, id: String },
+}
+
+fn parse_user_input_method_tip(tip: &str) -> Option<UserInputMethod> {
+    let (language, method) = tip.split_once(':')?;
+    if language.len() != 4 {
+        return None;
+    }
+    let langid = u16::from_str_radix(language, 16).ok()?;
+    let method = method.to_ascii_uppercase();
+    if method.len() == 8 {
+        return Some(UserInputMethod::Layout { langid, klid: u32::from_str_radix(&method, 16).ok()? });
+    }
+    (method.starts_with('{') && method.ends_with('}')).then_some(UserInputMethod::Profile { langid, id: method })
+}
+
+/// The current user's selected input methods, recorded by Windows under User Profile.
+fn user_input_methods() -> Option<HashSet<UserInputMethod>> {
+    use windows_sys::Win32::System::Registry::*;
+
+    const ROOT: &str = r"Control Panel\International\User Profile";
+    let path = format!("HKCU\\{ROOT}");
+    let mut key = null_mut();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wide(ROOT).as_ptr(), 0, KEY_READ, &mut key) } != 0 {
+        return None;
+    }
+
+    let mut methods = HashSet::new();
+    for index in 0.. {
+        let mut name = [0u16; 256];
+        let mut length = name.len() as u32;
+        if unsafe { RegEnumKeyExW(key, index, name.as_mut_ptr(), &mut length, null_mut(), null_mut(), null_mut(), null_mut()) } != 0 {
+            break;
+        }
+        let language = String::from_utf16_lossy(&name[..length as usize]);
+        let language_path = format!("{path}\\{language}");
+        for (tip, value_type, value) in winrust_common::reg::values(&language_path) {
+            if value_type != 4 || value.len() < 4 || u32::from_le_bytes(value[..4].try_into().unwrap()) == 0 {
+                continue;
+            }
+            if let Some(method) = parse_user_input_method_tip(&tip) {
+                methods.insert(method);
+            }
+        }
+    }
+    unsafe { RegCloseKey(key) };
+    Some(methods)
+}
+
+fn user_has_layout(methods: &HashSet<UserInputMethod>, hkl: HKL) -> bool {
+    let bits = hkl as usize as u32;
+    let langid = bits as u16;
+    let raw_hkl = bits;
+    let resolved_klid = klid_of(bits).and_then(|id| u32::from_str_radix(&id, 16).ok());
+    methods.iter().any(|method| match method {
+        UserInputMethod::Layout { langid: configured_langid, klid } => {
+            *configured_langid == langid && (*klid == raw_hkl || Some(*klid) == resolved_klid)
+        }
+        UserInputMethod::Profile { .. } => false,
+    })
 }
 
 /// Localized keyboard name: `Layout Display Name` via SHLoadIndirectString, else English `Layout Text`.
@@ -390,6 +460,7 @@ pub(crate) unsafe fn layout_names(k: HKL) -> (String, String) {
 /// The input language picker above the language button.
 pub(crate) unsafe fn lang_menu(bar: HWND) {
     let (list, cur) = layouts();
+    let user_methods = user_input_methods();
     let active = active_input_profile();
     let mut choices: Vec<InputChoice> = list.iter().copied().map(InputChoice::Layout).collect();
     let mut items: Vec<fly::MItem> = list.iter().map(|&k| {
@@ -397,6 +468,14 @@ pub(crate) unsafe fn lang_menu(bar: HWND) {
         fly::MItem::new(name).on(k == cur).hint(short)
     }).collect();
     for (profile, name) in installed_input_profiles() {
+        if user_methods.as_ref().is_some_and(|methods| {
+            !methods.contains(&UserInputMethod::Profile {
+                langid: profile.langid,
+                id: format!("{}{}", guid_key(&profile.clsid), guid_key(&profile.guidProfile)),
+            })
+        }) {
+            continue;
+        }
         let short = lang_short_of(profile.langid as u32);
         let is_active = active.is_some_and(|current| {
             current.clsid == profile.clsid
@@ -497,7 +576,7 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use super::{KlidHint, centered_icon_rect, klid_hint, layout_short_from_file};
+    use super::{KlidHint, UserInputMethod, centered_icon_rect, klid_hint, layout_short_from_file, parse_user_input_method_tip, user_has_layout};
     use windows_sys::Win32::Foundation::RECT;
 
     #[test]
@@ -535,5 +614,27 @@ mod tests {
             rect,
             Some((10, 20, 24, 34)),
         );
+    }
+
+    #[test]
+    fn input_menu_uses_only_user_selected_input_methods() {
+        let mut methods = std::collections::HashSet::new();
+        methods.insert(parse_user_input_method_tip("0409:00000409").unwrap());
+        methods.insert(parse_user_input_method_tip(
+            "0804:{E7EA138E-69F8-11D7-A6EA-00065B844310}{E7EA138F-69F8-11D7-A6EA-00065B844311}",
+        ).unwrap());
+
+        assert!(user_has_layout(&methods, 0x0409_0409usize as _));
+        assert!(!user_has_layout(&methods, 0x0804_0804usize as _));
+        assert!(methods.contains(&UserInputMethod::Profile {
+            langid: 0x0804,
+            id: "{E7EA138E-69F8-11D7-A6EA-00065B844310}{E7EA138F-69F8-11D7-A6EA-00065B844311}".into(),
+        }));
+    }
+
+    #[test]
+    fn input_method_tip_rejects_unregistered_text() {
+        assert_eq!(parse_user_input_method_tip("0804:Touch Input"), None);
+        assert_eq!(parse_user_input_method_tip("not-a-language:00000409"), None);
     }
 }
