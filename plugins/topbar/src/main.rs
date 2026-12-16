@@ -2980,8 +2980,7 @@ unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
         SelectObject(dc, f_glyph);
         text(dc, "\u{E775}", cell(l.sys.0, sc(SYS_LANG_ICON)), pal().text, DT_CENTER);
     } else {
-        let size = icon_sc(16);
-        DrawIconEx(dc, cx - size / 2, l.sys.0 + (sc(SYS_LANG_ICON) - size) / 2, current_layout_icon, size, size, 0, null_mut(), DI_NORMAL);
+        draw_input_icon_centered(dc, current_layout_icon, cell(l.sys.0, sc(SYS_LANG_ICON)));
     }
     SelectObject(dc, f_small);
     text(dc, &lang_name(), cell(l.sys.0 + sc(SYS_LANG_ICON), sc(SYS_LANG - SYS_LANG_ICON)), pal().text, DT_CENTER);
@@ -3237,8 +3236,11 @@ unsafe fn paint(hwnd: HWND) {
         SelectObject(dc, f_glyph);
         text(dc, "\u{E775}", RECT { left: tb.left, top, right: tb.left + sc(SYS_LANG_ICON), bottom: bot }, pal().text, DT_CENTER);
     } else {
-        let size = icon_sc(16);
-        DrawIconEx(dc, tb.left + (sc(SYS_LANG_ICON) - size) / 2, mid - size / 2, current_layout_icon, size, size, 0, null_mut(), DI_NORMAL);
+        draw_input_icon_centered(
+            dc,
+            current_layout_icon,
+            RECT { left: tb.left, top, right: tb.left + sc(SYS_LANG_ICON), bottom: bot },
+        );
     }
     SelectObject(dc, f_small);
     text(dc, &lang_name(), RECT { left: tb.left + sc(SYS_LANG_ICON), top, right: tb.right - sc(SYS_LANG_ICON), bottom: bot }, pal().text, DT_CENTER);

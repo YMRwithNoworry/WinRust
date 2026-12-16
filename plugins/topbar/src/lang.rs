@@ -1,6 +1,8 @@
 //! topbar: lang (split out of main.rs; shares its items through `super::*`).
 use super::*;
 
+type TfInputProfile = windows::Win32::UI::TextServices::TF_INPUTPROCESSORPROFILE;
+
 /// Next keyboard layout for the app window. The request goes to the focused control and its top-level window;
 /// timer 7 checks it took and then activates the layout through the target thread's attached input queue.
 /// The installed keyboard layouts and the one the app in front uses.
@@ -88,17 +90,21 @@ fn layout_label(klid: &str) -> Option<String> {
 
 /// Short tag for the menu/bar: language abbrev for the default layout, else from the layout DLL
 /// (`KBDROPR` → `ROP` for Romanian Programmers; language `ROM` alone was wrong).
-pub(crate) fn layout_short(klid: &str, lang_short: &str) -> String {
+fn layout_short_from_file(klid: &str, file: &str, lang_short: &str) -> String {
     let variant = u16::from_str_radix(klid.get(..4).unwrap_or("0"), 16).unwrap_or(0);
     if variant == 0 {
         return lang_short.to_string();
     }
-    let file = winrust_common::reg::get_text(&klid_path(klid), "Layout File").unwrap_or_default();
     let stem = file.rsplit(['\\', '/']).next().unwrap_or(&file);
     let stem = stem.strip_suffix(".dll").or_else(|| stem.strip_suffix(".DLL")).unwrap_or(stem);
     let body = stem.strip_prefix("KBD").or_else(|| stem.strip_prefix("kbd")).unwrap_or(stem);
     let tag: String = body.chars().take(3).collect::<String>().to_uppercase();
     if tag.len() >= 2 { tag } else { lang_short.to_string() }
+}
+
+pub(crate) fn layout_short(klid: &str, lang_short: &str) -> String {
+    let file = winrust_common::reg::get_text(&klid_path(klid), "Layout File").unwrap_or_default();
+    layout_short_from_file(klid, &file, lang_short)
 }
 
 fn lang_short_of(lang: u32) -> String {
@@ -163,6 +169,114 @@ unsafe fn registered_profile_icon(hkl: HKL) -> Option<(String, i32)> {
     None
 }
 
+#[derive(Clone, Copy)]
+enum InputChoice {
+    Layout(HKL),
+    Profile(TfInputProfile),
+}
+
+/// Enumerates enabled TSF keyboard profiles for the languages installed in Windows.
+unsafe fn installed_input_profiles() -> Vec<(TfInputProfile, String)> {
+    use windows::Win32::UI::TextServices::{
+        CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfileMgr, ITfInputProcessorProfiles,
+        TF_INPUTPROCESSORPROFILE, TF_IPP_FLAG_ENABLED, TF_PROFILETYPE_INPUTPROCESSOR,
+    };
+
+    let Ok(manager) = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(
+        &CLSID_TF_InputProcessorProfiles,
+        None,
+        CLSCTX_INPROC_SERVER,
+    ) else {
+        return Vec::new();
+    };
+    let Ok(profiles) = CoCreateInstance::<_, ITfInputProcessorProfiles>(
+        &CLSID_TF_InputProcessorProfiles,
+        None,
+        CLSCTX_INPROC_SERVER,
+    ) else {
+        return Vec::new();
+    };
+
+    let mut language_list = null_mut();
+    let mut language_count = 0;
+    if profiles.GetLanguageList(&mut language_list, &mut language_count).is_err()
+        || language_list.is_null()
+    {
+        return Vec::new();
+    }
+    let languages = std::slice::from_raw_parts(language_list, language_count as usize).to_vec();
+    windows::Win32::System::Com::CoTaskMemFree(Some(language_list.cast()));
+
+    let mut result = Vec::new();
+    for language in languages {
+        let Ok(enumerator) = manager.EnumProfiles(language) else {
+            continue;
+        };
+        loop {
+            let mut profile = [TF_INPUTPROCESSORPROFILE::default()];
+            let mut fetched = 0;
+            if enumerator.Next(&mut profile, &mut fetched).is_err() || fetched == 0 {
+                break;
+            }
+            let profile = profile[0];
+            if profile.dwProfileType != TF_PROFILETYPE_INPUTPROCESSOR
+                || profile.dwFlags & TF_IPP_FLAG_ENABLED == 0
+            {
+                continue;
+            }
+            let Ok(description) = profiles.GetLanguageProfileDescription(
+                &profile.clsid,
+                profile.langid,
+                &profile.guidProfile,
+            ) else {
+                continue;
+            };
+            let name = description.to_string();
+            if !name.trim().is_empty() {
+                result.push((profile, name));
+            }
+        }
+    }
+    result
+}
+
+unsafe fn active_input_profile() -> Option<TfInputProfile> {
+    use windows::Win32::UI::TextServices::{
+        CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr,
+        TF_INPUTPROCESSORPROFILE, TF_PROFILETYPE_INPUTPROCESSOR,
+    };
+
+    let manager: ITfInputProcessorProfileMgr =
+        CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER).ok()?;
+    let mut profile = TF_INPUTPROCESSORPROFILE::default();
+    manager.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut profile).ok()?;
+    (profile.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR).then_some(profile)
+}
+
+unsafe fn activate_input_profile(profile: TfInputProfile) {
+    use windows::Win32::UI::TextServices::{
+        CLSID_TF_InputProcessorProfiles, ITfInputProcessorProfileMgr,
+        TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE, TF_IPPMF_FORSESSION,
+        TF_PROFILETYPE_INPUTPROCESSOR,
+    };
+
+    let Ok(manager) = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(
+        &CLSID_TF_InputProcessorProfiles,
+        None,
+        CLSCTX_INPROC_SERVER,
+    ) else {
+        return;
+    };
+    let _ = manager.ActivateProfile(
+        TF_PROFILETYPE_INPUTPROCESSOR,
+        profile.langid,
+        &profile.clsid,
+        &profile.guidProfile,
+        windows::Win32::UI::Input::KeyboardAndMouse::HKL(null_mut()),
+        TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
+    );
+}
+
 unsafe fn extract_input_icon(file: &str, index: i32) -> HICON {
     let mut large = null_mut();
     let mut small = null_mut();
@@ -177,6 +291,26 @@ unsafe fn extract_input_icon(file: &str, index: i32) -> HICON {
     } else {
         small
     }
+}
+
+fn centered_icon_rect(area: RECT, requested_size: i32) -> Option<RECT> {
+    let width = area.right - area.left;
+    let height = area.bottom - area.top;
+    let size = requested_size.min(width).min(height);
+    (size > 0).then_some(RECT {
+        left: area.left + (width - size) / 2,
+        top: area.top + (height - size) / 2,
+        right: area.left + (width - size) / 2 + size,
+        bottom: area.top + (height - size) / 2 + size,
+    })
+}
+
+pub(crate) unsafe fn draw_input_icon_centered(dc: HDC, icon: HICON, area: RECT) {
+    let Some(bounds) = centered_icon_rect(area, icon_sc(16)) else {
+        return;
+    };
+    let size = bounds.right - bounds.left;
+    DrawIconEx(dc, bounds.left, bounds.top, icon, size, size, 0, null_mut(), DI_NORMAL);
 }
 
 /// Windows has no per-layout icon for a plain keyboard layout, so use its built-in keyboard symbol.
@@ -256,14 +390,30 @@ pub(crate) unsafe fn layout_names(k: HKL) -> (String, String) {
 /// The input language picker above the language button.
 pub(crate) unsafe fn lang_menu(bar: HWND) {
     let (list, cur) = layouts();
+    let active = active_input_profile();
+    let mut choices: Vec<InputChoice> = list.iter().copied().map(InputChoice::Layout).collect();
     let mut items: Vec<fly::MItem> = list.iter().map(|&k| {
         let (name, short) = layout_names(k);
         fly::MItem::new(name).on(k == cur).hint(short)
     }).collect();
+    for (profile, name) in installed_input_profiles() {
+        let short = lang_short_of(profile.langid as u32);
+        let is_active = active.is_some_and(|current| {
+            current.clsid == profile.clsid
+                && current.langid == profile.langid
+                && current.guidProfile == profile.guidProfile
+        });
+        items.push(fly::MItem::new(name).on(is_active).hint(short));
+        choices.push(InputChoice::Profile(profile));
+    }
     items.push(fly::MItem::new(t!("Параметры клавиатуры", "Keyboard settings", ja: "キーボード設定", pt: "Configurações do teclado", zh: "键盘设置")).sep());
     let head = (null_mut(), "\u{E775}", t!("Язык ввода", "Input language", ja: "入力言語", pt: "Idioma de entrada", zh: "输入语言").to_string(), t!("Win+Пробел — следующий", "Win+Space — next one", ja: "Win+Space — 次の言語", pt: "Win+Espaço — o próximo", zh: "Win+Space — 下一个").to_string());
-    fly::menu(tip_cx(&bar_layout(bar), LANG), Some(head), items, move |i| match list.get(i) {
-        Some(&k) => set_lang(bar, k),
+    fly::menu(tip_cx(&bar_layout(bar), LANG), Some(head), items, move |i| match choices.get(i) {
+        Some(InputChoice::Layout(k)) => set_lang(bar, *k),
+        Some(InputChoice::Profile(profile)) => {
+            activate_input_profile(*profile);
+            InvalidateRect(bar, null(), 0);
+        }
         None if winrust_common::settings::explorer_shell() => open(&wide("ms-settings:keyboard-advanced")),
         // without Explorer the page needs the shell borrowed and could open a file window instead (#328): the classic
         // input languages dialog needs no shell
@@ -347,7 +497,8 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
-    use super::{KlidHint, klid_hint, layout_short};
+    use super::{KlidHint, centered_icon_rect, klid_hint, layout_short_from_file};
+    use windows_sys::Win32::Foundation::RECT;
 
     #[test]
     fn klid_hint_uses_layout_half_not_only_language() {
@@ -363,9 +514,26 @@ mod tests {
     #[test]
     fn layout_short_uses_rop_for_romanian_programmers() {
         // primary layout keeps the language tag; variant layouts use the KBD* DLL stem (KBDROPR → ROP)
-        assert_eq!(layout_short("00000418", "ROM"), "ROM");
-        assert_eq!(layout_short("00020418", "ROM"), "ROP");
-        assert_eq!(layout_short("00010418", "ROM"), "ROS");
-        assert_eq!(layout_short("00000410", "ITA"), "ITA");
+        assert_eq!(layout_short_from_file("00000418", "kbdro.dll", "ROM"), "ROM");
+        assert_eq!(layout_short_from_file("00020418", "kbdropr.dll", "ROM"), "ROP");
+        assert_eq!(layout_short_from_file("00010418", "kbdros.dll", "ROM"), "ROS");
+        assert_eq!(layout_short_from_file("00000410", "kbdita.dll", "ITA"), "ITA");
+    }
+
+    #[test]
+    fn input_icon_is_centered_and_fits_its_button_slot() {
+        let slot = RECT { left: 10, top: 20, right: 62, bottom: 50 };
+        let rect = centered_icon_rect(slot, 16).map(|r| (r.left, r.top, r.right, r.bottom));
+        assert_eq!(
+            rect,
+            Some((28, 27, 44, 43)),
+        );
+
+        let narrow_slot = RECT { left: 10, top: 20, right: 24, bottom: 35 };
+        let rect = centered_icon_rect(narrow_slot, 16).map(|r| (r.left, r.top, r.right, r.bottom));
+        assert_eq!(
+            rect,
+            Some((10, 20, 24, 34)),
+        );
     }
 }
