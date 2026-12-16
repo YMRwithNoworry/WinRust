@@ -177,6 +177,14 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if is_win_space(k.vkCode, MOD_DOWN.load(Relaxed)) {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
+                    // The native picker is owned by Explorer and may not open while one of our flyouts owns focus.
+                    // Restore the app that was typing before forwarding the shortcut to the shell.
+                    if own_foreground() {
+                        let target = app_window();
+                        if !target.is_null() {
+                            force_fg(target);
+                        }
+                    }
                 }
                 return CallNextHookEx(null_mut(), n, w, l);
             }
