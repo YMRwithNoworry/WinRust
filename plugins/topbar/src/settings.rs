@@ -2,6 +2,7 @@
 //! rows of the chosen one on the right, drawn like rust-settings in the WinRust style. Every change applies at once.
 //! Keys: Up/Down move, Left/Right pick in a row of choices, Enter/Space switch, Tab goes between the two sides, Esc closes.
 use super::*;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 const CLASS: &str = "WinRustBarSettings"; // fg_covers() never takes it for a fullscreen app
@@ -280,7 +281,7 @@ unsafe fn rows(s: usize) -> Vec<Row> {
             };
             let align = [(false, t!("По центру, как в Windows 11", "Centered, like Windows 11", ja: "中央 (Windows 11 風)", pt: "No centro, como no Windows 11", zh: "居中，如同 Windows 11").to_string()), (true, t!("Слева, как в Windows 10", "On the left, like Windows 10", ja: "左 (Windows 10 風)", pt: "À esquerda, como no Windows 10", zh: "靠左，如同 Windows 10").to_string())];
             let start = [(false, t!("Вместе с кнопками программ", "With the app buttons", ja: "アプリのボタンと一緒", pt: "Junto com os botões dos aplicativos", zh: "与应用按钮在一起").to_string()), (true, t!("Отдельно, в самом углу", "On its own, in the corner", ja: "単独で隅に配置", pt: "Sozinho, no canto", zh: "单独放在角落").to_string())];
-            vec![
+            let mut v = vec![
                 head(t!("Где стоят", "Where they sit", ja: "配置", pt: "Onde ficam", zh: "位置")),
                 choice(t!("Кнопки программ", "App buttons", ja: "アプリのボタン", pt: "Botões dos aplicativos", zh: "应用按钮"), &align, st::align_left(), |on| {
                     st::set_align_left(on);
@@ -319,7 +320,30 @@ unsafe fn rows(s: usize) -> Vec<Row> {
                     flip(Opt::NetWidget);
                     crate::widgets::poll();
                 })),
-            ]
+            ];
+            let shown = SHOWN.with_borrow(|s| s.clone().unwrap_or_default());
+            let mut seen = HashSet::new();
+            let tray_icons = TAPPS.with_borrow(|icons| {
+                icons.iter()
+                    .filter(|icon| !icon.hidden)
+                    .filter(|icon| seen.insert(icon.key.clone()))
+                    .map(|icon| {
+                        let label = icon.tip.lines().next().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&icon.key).to_string();
+                        (icon.key.clone(), label, shown.contains(&icon.key))
+                    })
+                    .collect::<Vec<_>>()
+            });
+            v.push(head(t!("Включено — на панели, выключено — в скрытых значках", "On the bar when enabled, otherwise in Hidden icons", ja: "有効ならバーに表示、無効なら隠しアイコンへ", pt: "Na barra quando ativo, caso contrário em Ícones ocultos", zh: "开启时显示在任务栏，关闭时收纳到隐藏图标")));
+            if tray_icons.is_empty() {
+                v.push(head(t!("Появится после запуска приложения со значком", "Icons appear here when tray apps are running", ja: "トレイ アイコンのあるアプリを起動すると表示されます", pt: "Os ícones aparecem quando apps da área de notificação estão em execução", zh: "运行带托盘图标的应用后会显示在这里")));
+            }
+            for (key, label, visible) in tray_icons {
+                v.push(toggle(&label, visible, move || {
+                    toggle_shown(&key);
+                    unsafe { fly_refresh() };
+                }));
+            }
+            v
         }
         4 => vec![
             head(t!("Окна", "Windows", ja: "ウィンドウ", pt: "Janelas", zh: "窗口")),
