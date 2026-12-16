@@ -140,6 +140,7 @@ const ID_BACK: usize = 10;
 const ID_EXPRESS: usize = 11; // the two choice cards of the first page
 const ID_CUSTOM: usize = 12;
 const ID_TRY: usize = 13; // "try without installing" on the first page, nothing installed yet
+const ID_REINSTALL: usize = 14;
 pub(crate) const ID_CHECK: usize = 100; // + plugin index: the whole row toggles it
 pub(crate) const STARTING: usize = usize::MAX - 1; // JOB before apply() picks its first step
 
@@ -182,6 +183,7 @@ pub(crate) fn diff() -> (Vec<usize>, Vec<usize>) {
         |i| INSTALLED[i].load(Relaxed),
         |i| OUTDATED[i].load(Relaxed),
         |i| SELECTED[i].load(Relaxed),
+        REINSTALL_INSTALLED.load(Relaxed),
     )
 }
 
@@ -199,7 +201,7 @@ pub(crate) fn reset_selection() {
 fn express_adds() -> Vec<usize> {
     rows().filter(|&i| {
         let installed = INSTALLED[i].load(Relaxed);
-        (installed && OUTDATED[i].load(Relaxed))
+        (installed && (OUTDATED[i].load(Relaxed) || REINSTALL_INSTALLED.load(Relaxed)))
             || (!installed && express_pick(PLUGINS[i].name, PLUGINS[i].bulk, false))
     }).collect()
 }
@@ -230,6 +232,10 @@ fn try_box() -> Box4 {
 fn card_box(k: usize) -> Box4 {
     let t = 206.0 + k as f32 * 104.0;
     [X0, t, X1, t + 90.0]
+}
+
+fn reinstall_box() -> Box4 {
+    [X0, 432.0, X1, 462.0]
 }
 
 /// Row `k` of rows() on the custom page: the first N_READY in the components group, the rest in the extras group.
@@ -484,6 +490,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             let installing: Vec<usize> = adds.iter().copied().filter(|&i| !INSTALLED[i].load(Relaxed)).collect();
             let express_text = if adds.is_empty() {
                 t!("Рекомендуемые компоненты уже установлены и обновлены.", "Everything recommended is installed and up to date.", ja: "推奨コンポーネントはすべてインストール済みで、最新です。", pt: "Tudo o que é recomendado está instalado e atualizado.", zh: "推荐组件均已安装且为最新版本。").to_string()
+            } else if REINSTALL_INSTALLED.load(Relaxed) && !updating.is_empty() && installing.is_empty() {
+                tf!("Будут переустановлены: {}.", "Reinstalls: {}.", ja: "再インストールするもの: {}。", pt: "Serão reinstalados: {}.", zh: "将覆盖安装：{}。", names(&updating))
             } else if installing.is_empty() {
                 tf!("Будут обновлены: {}. Настройки сохранятся.", "Updates: {}. Settings are kept.", ja: "更新するもの: {}。設定は保持されます。", pt: "Serão atualizados: {}. As configurações serão mantidas.", zh: "将更新：{}。设置会保留。", names(&updating))
             } else if updating.is_empty() {
@@ -507,6 +515,12 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 ui.text(head, [b[0] + 46.0, b[1] + 14.0, b[2] - 16.0, b[1] + 38.0], 15.0, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
                 ui.text(text, [b[0] + 46.0, b[1] + 40.0, b[2] - 16.0, b[3] - 8.0], 12.5, 400, DIM, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
             }
+            if n_inst > 0 {
+                let rb = reinstall_box();
+                check(&ui, [rb[0] + 2.0, rb[1] + 6.0, rb[0] + 20.0, rb[1] + 24.0], REINSTALL_INSTALLED.load(Relaxed), false);
+                ui.text(t!("覆盖安装已安装的组件", "Reinstall installed components", ja: "インストール済みコンポーネントを上書き", pt: "Reinstalar componentes instalados", zh: "覆盖安装已安装组件"), [rb[0] + 30.0, rb[1], rb[2], rb[1] + 22.0], 13.0, 500, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                ui.text(t!("重新运行所选组件的安装程序", "Run installers again for selected components", ja: "選択したコンポーネントのインストーラーを再実行", pt: "Executa novamente os instaladores dos componentes selecionados", zh: "重新运行所选组件的安装程序"), [rb[0] + 30.0, rb[1] + 18.0, rb[2], rb[3]], 11.5, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            }
             note(&ui, "");
             if n_inst == 0 {
                 ui.text(t!("Попробовать 15 минут без установки", "Try for 15 minutes without installing", ja: "インストールせずに 15 分間試す", pt: "Testar por 15 minutos sem instalar", zh: "免安装试用 15 分钟"), try_box(), 13.0, 600, if hot(ID_TRY) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
@@ -517,6 +531,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             }
             let label = if custom {
                 t!("Далее", "Next", ja: "次へ", pt: "Avançar", zh: "下一步")
+            } else if REINSTALL_INSTALLED.load(Relaxed) && !updating.is_empty() && installing.is_empty() {
+                t!("Переустановить", "Reinstall", ja: "再インストール", pt: "Reinstalar", zh: "覆盖安装")
             } else if installing.is_empty() && n_inst > 0 {
                 t!("Обновить", "Update", ja: "更新", pt: "Atualizar", zh: "更新")
             } else if !updating.is_empty() {
@@ -556,7 +572,11 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                     Some((t!("Будет удалён", "Will be removed", ja: "削除されます", pt: "Será removido", zh: "将被移除"), BAD))
                 } else if to_add.contains(&i) {
                     Some((if installed {
-                        t!("Будет обновлён", "Will be updated", ja: "更新されます", pt: "Será atualizado", zh: "将更新")
+                        if REINSTALL_INSTALLED.load(Relaxed) {
+                            t!("Будет переустановлен", "Will be reinstalled", ja: "再インストールされます", pt: "Será reinstalado", zh: "将覆盖安装")
+                        } else {
+                            t!("Будет обновлён", "Will be updated", ja: "更新されます", pt: "Será atualizado", zh: "将更新")
+                        }
                     } else {
                         t!("Будет установлен", "Will be installed", ja: "インストールされます", pt: "Será instalado", zh: "将被安装")
                     }, ACCENT))
@@ -768,6 +788,9 @@ pub(crate) unsafe fn hit(hwnd: HWND, lp: isize) -> Option<usize> {
     if update::NEWER.lock().unwrap().is_some() && inside(update_box(w)) {
         return Some(ID_UPDATE);
     }
+    if PAGE.get() == 0 && rows().any(|i| INSTALLED[i].load(Relaxed)) && inside(reinstall_box()) {
+        return Some(ID_REINSTALL);
+    }
     let n_inst = rows().any(|i| INSTALLED[i].load(Relaxed));
     match PAGE.get() {
         0 => {
@@ -966,6 +989,10 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             CUSTOM.set(id == ID_CUSTOM);
             repaint();
         }
+        (0, ID_REINSTALL) => {
+            REINSTALL_INSTALLED.fetch_xor(true, Relaxed);
+            repaint();
+        }
         (0, ID_MAIN) if CUSTOM.get() => {
             MSG.lock().unwrap().0.clear();
             PAGE.set(1);
@@ -1047,7 +1074,12 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             let installing: Vec<usize> = add.iter().copied().filter(|&i| !INSTALLED[i].load(Relaxed)).collect();
             let mut text = String::new();
             if !updating.is_empty() {
-                text.push_str(&tf!("Будет обновлено: {}.", "To be updated: {}.", ja: "更新されるもの: {}。", pt: "Serão atualizados: {}.", zh: "将更新：{}。", names(&updating)));
+                let label = if REINSTALL_INSTALLED.load(Relaxed) {
+                    tf!("Будут переустановлены: {}.", "To be reinstalled: {}.", ja: "再インストールするもの: {}。", pt: "Serão reinstalados: {}.", zh: "将覆盖安装：{}。", names(&updating))
+                } else {
+                    tf!("Будет обновлено: {}.", "To be updated: {}.", ja: "更新されるもの: {}。", pt: "Serão atualizados: {}。", zh: "将更新：{}。", names(&updating))
+                };
+                text.push_str(&label);
             }
             if !installing.is_empty() {
                 if !text.is_empty() {
@@ -1070,8 +1102,11 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             }
             let purge = add.iter().any(|&i| PLUGINS[i].name == "purge");
             let updating_only = !updating.is_empty() && installing.is_empty() && rm.is_empty();
+            let reinstalling_only = updating_only && REINSTALL_INSTALLED.load(Relaxed);
             let (title, ok, danger) = if purge {
                 (t!("Удалить приложения навсегда?", "Remove apps for good?", ja: "アプリを完全に削除しますか?", pt: "Remover os apps de vez?", zh: "永久删除应用？"), t!("Удалить навсегда", "Remove for good", ja: "完全に削除", pt: "Remover de vez", zh: "永久删除"), true)
+            } else if reinstalling_only {
+                (t!("Переустановить выбранное?", "Reinstall selected?", ja: "選択した項目を再インストールしますか?", pt: "Reinstalar os selecionados?", zh: "覆盖安装所选组件？"), t!("Переустановить", "Reinstall", ja: "再インストール", pt: "Reinstalar", zh: "覆盖安装"), false)
             } else if updating_only {
                 (t!("Обновить выбранное?", "Update selected?", ja: "選択したものを更新しますか?", pt: "Atualizar os selecionados?", zh: "更新所选组件？"), t!("Обновить", "Update", ja: "更新", pt: "Atualizar", zh: "更新"), false)
             } else if add.is_empty() {

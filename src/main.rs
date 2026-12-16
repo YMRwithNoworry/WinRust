@@ -184,6 +184,7 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 static JOB: AtomicUsize = AtomicUsize::new(usize::MAX); // what BUSY is working on: plugin index, or PLUGINS.len() = rollback
 static INSTALLED: [AtomicBool; PLUGINS.len()] = [const { AtomicBool::new(false) }; PLUGINS.len()];
 static OUTDATED: [AtomicBool; PLUGINS.len()] = [const { AtomicBool::new(false) }; PLUGINS.len()];
+static REINSTALL_INSTALLED: AtomicBool = AtomicBool::new(false);
 fn refresh() {
     for (p, f) in PLUGINS.iter().zip(&INSTALLED) {
         f.store((p.installed)(), Relaxed);

@@ -26,9 +26,14 @@ pub(crate) fn plan_with_updates(
     installed: impl Fn(usize) -> bool,
     outdated: impl Fn(usize) -> bool,
     wanted: impl Fn(usize) -> bool,
+    reinstall_installed: bool,
 ) -> (Vec<usize>, Vec<usize>) {
     let (remove, _) = plan(rows, &installed, &wanted);
-    let install = rows.iter().copied().filter(|&i| wanted(i) && (!installed(i) || outdated(i))).collect();
+    let install = rows
+        .iter()
+        .copied()
+        .filter(|&i| wanted(i) && (!installed(i) || outdated(i) || reinstall_installed))
+        .collect();
     (remove, install)
 }
 
@@ -53,6 +58,24 @@ mod tests {
         let (rm, add) = plan(&[0, 1, 2, 3, 4], |i| inst[i], |i| want[i]);
         assert_eq!(rm, vec![4, 1]); // backwards
         assert_eq!(add, vec![2]);
+    }
+
+    #[test]
+    fn reinstall_only_applies_to_selected_components() {
+        let installed = [true, true, false];
+        let outdated = [false, false, false];
+        let wanted = [true, false, true];
+        let (_, add) = plan_with_updates(&[0, 1, 2], |i| installed[i], |i| outdated[i], |i| wanted[i], true);
+        assert_eq!(add, vec![0, 2]);
+    }
+
+    #[test]
+    fn default_install_updates_outdated_components_without_reinstalling_current_ones() {
+        let installed = [true, true, false];
+        let outdated = [false, true, false];
+        let wanted = [true, true, true];
+        let (_, add) = plan_with_updates(&[0, 1, 2], |i| installed[i], |i| outdated[i], |i| wanted[i], false);
+        assert_eq!(add, vec![1, 2]);
     }
 
     #[test]
