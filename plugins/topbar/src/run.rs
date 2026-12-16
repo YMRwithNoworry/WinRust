@@ -59,6 +59,10 @@ fn win_pressed_alone(modifiers: u32) -> bool {
     modifiers & (MOD_LSHIFT | MOD_RSHIFT | MOD_LCTRL | MOD_RCTRL | MOD_LALT | MOD_RALT) == 0
 }
 
+fn is_win_space(vk: u32, modifiers: u32) -> bool {
+    vk == VK_SPACE as u32 && modifiers & (MOD_LWIN | MOD_RWIN) != 0
+}
+
 /// The Win keys Windows still holds down although their release already went by.
 fn stuck_win(seen: u8, system: u8) -> u8 {
     system & !seen
@@ -169,20 +173,12 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 }
                 return 1;
             }
-            // Let Windows handle Win+Space so its native input picker remains visible. If a topbar flyout owns focus,
-            // return focus to the app behind it before the shell processes the shortcut.
-            if k.vkCode == VK_SPACE as u32
-                && (held(VK_LWIN) || held(VK_RWIN)) && !held(VK_CONTROL) && !held(VK_MENU)
-            {
+            // Forward the complete shortcut unchanged so Windows can show its native input picker.
+            if is_win_space(k.vkCode, MOD_DOWN.load(Relaxed)) {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
-                    if own_foreground() {
-                        let target = app_window();
-                        if !target.is_null() {
-                            force_fg(target);
-                        }
-                    }
                 }
+                return CallNextHookEx(null_mut(), n, w, l);
             }
             // Common shell shortcuts that otherwise depend on Explorer's taskbar. They are posted to the bar so the same
             // action works with the Rust shell and with Explorer's taskbar hidden by topbar.
@@ -372,8 +368,9 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
 #[cfg(test)]
 mod tests {
     use super::{
-        modifier_bits, stuck_win, win_pressed_alone, MOD_LCTRL, MOD_LSHIFT, MOD_LWIN, MOD_RALT,
-        MOD_RCTRL, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
+        is_win_space, modifier_bits, stuck_win, win_pressed_alone, MOD_LCTRL, MOD_LSHIFT,
+        MOD_LWIN, MOD_RALT, MOD_RCTRL, MOD_RWIN, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
+        VK_SPACE,
     };
 
     #[test]
@@ -399,6 +396,15 @@ mod tests {
         assert!(!win_pressed_alone(MOD_LWIN | MOD_RCTRL));
         assert!(!win_pressed_alone(MOD_LWIN | MOD_LSHIFT));
         assert!(!win_pressed_alone(MOD_LWIN | MOD_RALT));
+    }
+
+    #[test]
+    fn win_space_is_forwarded_for_both_windows_keys() {
+        assert!(is_win_space(VK_SPACE as u32, MOD_LWIN));
+        assert!(is_win_space(VK_SPACE as u32, MOD_RWIN));
+        assert!(is_win_space(VK_SPACE as u32, MOD_LWIN | MOD_LSHIFT));
+        assert!(!is_win_space(VK_SPACE as u32, 0));
+        assert!(!is_win_space(b'A' as u32, MOD_LWIN));
     }
 }
 
